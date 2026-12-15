@@ -3,10 +3,14 @@ import { Platform } from "react-native";
 
 // Carga perezosa para no romper web/SSR
 let SecureStore: typeof import("expo-secure-store") | undefined;
-let AsyncStorage: typeof import("@react-native-async-storage/async-storage") | undefined;
+// S2-12: async-storage exporta por default (antes se usaba el namespace y getItem era undefined en nativo)
+let AsyncStorage: typeof import("@react-native-async-storage/async-storage").default | undefined;
 if (Platform.OS !== "web") {
   try { SecureStore = require("expo-secure-store"); } catch {}
-  try { AsyncStorage = require("@react-native-async-storage/async-storage"); } catch {}
+  try {
+    const m = require("@react-native-async-storage/async-storage");
+    AsyncStorage = m?.default ?? m;
+  } catch {}
 }
 
 const KEY = "jwt"; // usa el MISMO key en todo el app
