@@ -78,7 +78,9 @@ export async function api(
     body: body != null ? JSON.stringify(body) : undefined,
   });
 
-  if (res.status === 401 || res.status === 403) onAuthError?.();
+  // S1-15: solo 401 (token inválido/expirado) cierra sesión. Un 403 es "no tienes
+  // permiso para ESTO": se propaga como error al que llama, sin expulsar al usuario.
+  if (res.status === 401) onAuthError?.();
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
     const err: ApiError = new Error(txt || res.statusText || `HTTP ${res.status}`);
@@ -98,13 +100,13 @@ export async function api(
   return res.json();
 }
 
-/** apiAuth: usa el token del store y hace logout auto en 401/403 */
+/** apiAuth: usa el token del store y hace logout auto SOLO en 401 (S1-15) */
 export async function apiAuth(path: string, method: Method, body?: unknown) {
   const { token, setToken } = useApp.getState();
   try {
     return await api(path, method, body, token ?? undefined, () => setToken(null));
   } catch (e: any) {
-    if (e?.status === 401 || e?.status === 403) setToken(null);
+    if (e?.status === 401) setToken(null);
     throw e;
   }
 }

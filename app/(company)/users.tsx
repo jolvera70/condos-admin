@@ -19,6 +19,7 @@ import { apiAuth } from "../../lib/api";
 import {
   Role,
   allowedRoleOptionsFor,
+  canManage,
   highestRoleInOrg,
 } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
@@ -528,8 +529,12 @@ export default function UsersCompany() {
       ? allowed.filter((r) => r === "CONDOMINO")
       : allowed.filter(isStaffRole);
   }, [me, orgId, roleGroup]);
-  const canManageUsers =
-    myRoleInOrg === "SUPERADMIN" || myRoleInOrg === "ADMINISTRADOR";
+  // S1-15 (decisión a): SUPERVISOR también da de alta y gestiona OPERATIVOS/CONDÓMINOS.
+  // Crear: quien tenga algún rol asignable. Editar/archivar/rol/estado: por fila,
+  // con la misma matriz que el backend (lib/rbac.canManage).
+  const canManageUsers = allowedRoleOptionsFor(me, orgId).length > 0;
+  const canManageRow = (u: UserItem): boolean =>
+    canManage(me, orgId, roleForOrg(u, orgId));
   const roleForOrg = (u: UserItem, org: string): Role => {
     const found = u.orgs?.find((o) => o.orgId === org)?.role;
     const r = (Array.isArray(u.roles) && u.roles.length
@@ -1287,7 +1292,7 @@ export default function UsersCompany() {
                             value: r,
                           }))}
                           minWidth={200}
-                          disabled={!canManageUsers}
+                          disabled={!canManageRow(u)}
                         />
                       </View>
 
@@ -1318,12 +1323,12 @@ export default function UsersCompany() {
                               value: s,
                             }))}
                             minWidth={200}
-                            disabled={!canManageUsers}
+                            disabled={!canManageRow(u)}
                           />
                         </View>
                       )}
 
-                      {canManageUsers && (
+                      {canManageRow(u) && (
                         <View
                           style={{
                             flexDirection: "row",

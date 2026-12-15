@@ -101,10 +101,13 @@ export default function OperatorDashboard() {
           `/billing/charges?orgId=${encodeURIComponent(orgId)}&boardId=${encodeURIComponent(boardId)}&status=OVERDUE&size=1`,
           "GET"
         ).catch(() => null),
+        // S1-15: OPERATIVO no tiene acceso a la cobranza de toda la org
+        // (collection-by-board es solo ADMIN/SUPERVISOR). Usa la vista de SU colonia,
+        // autorizada en billing para staff del board (incluye OPERATIVO).
         apiAuth(
-          `/billing/stats/collection-by-board?orgId=${encodeURIComponent(orgId)}&period=${currentPeriod()}`,
+          `/billing/stats/collection-by-board/mine?orgId=${encodeURIComponent(orgId)}&boardId=${encodeURIComponent(boardId)}&period=${currentPeriod()}`,
           "GET"
-        ).catch(() => []),
+        ).catch(() => null),
       ]);
 
       const allTasks: Task[] = (tasksRaw?.content ?? (Array.isArray(tasksRaw) ? tasksRaw : [])).map(
@@ -122,7 +125,7 @@ export default function OperatorDashboard() {
       const overdueTotal = typeof overdueRaw?.totalElements === "number" ? overdueRaw.totalElements : 0;
       setPendingChargesCount(pendingTotal + overdueTotal);
 
-      const row = (Array.isArray(collRaw) ? collRaw : []).find((r: any) => String(r.boardId) === boardId);
+      const row = collRaw && String((collRaw as any).boardId) === boardId ? (collRaw as any) : null;
       setCollectionPct(row ? Number(row.percentage) : null);
     } finally {
       setLoadingDetail(false);
