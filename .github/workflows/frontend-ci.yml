@@ -23,7 +23,7 @@
 #         ARG EXPO_PUBLIC_API_BASE
 #         ENV EXPO_PUBLIC_API_BASE=$EXPO_PUBLIC_API_BASE
 #     y NO copiar `.env` (agregar `.env*` a .dockerignore). EXPO_PUBLIC_NGROK_URL se elimina.
-#   - Variable de repo EXPO_PUBLIC_API_BASE_PROD=https://api.condosadmin.site (valor público).
+#   - Variable de repo EXPO_PUBLIC_API_BASE_PROD=https://api.condosadmin.site/condos/api (valor público; incluye /condos/api, igual que .env.example).
 #   - Environment `production` (required reviewers = Jorge; deployment branches = tags v*).
 name: frontend-ci
 
