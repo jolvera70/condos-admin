@@ -28,11 +28,16 @@ export function highestRoleInOrg(me: any, orgId: string): Role {
   return "OPERATIVO";
 }
 
-/** ¿Puedo gestionar (editar/archivar/cambiar rol) a alguien con ese rol en esta org? */
+/**
+ * ¿Puedo gestionar (editar/archivar/cambiar rol) a alguien con ese rol en esta org?
+ * S1-15: misma matriz que el backend (UserRole.canManage):
+ *  ADMINISTRADOR → SUPERVISOR/OPERATIVO/CONDOMINO; SUPERVISOR → OPERATIVO/CONDOMINO;
+ *  OPERATIVO/CONDOMINO → nadie.
+ */
 export function canManage(me: any, orgId: string, targetRole: Role): boolean {
   const mine = highestRoleInOrg(me, orgId);
   if (mine === "SUPERADMIN") return true;            // puede todo
-  return RANK[mine] > RANK[targetRole];              // sólo mayor jerarquía
+  return allowedRoleOptionsFor(me, orgId).includes(targetRole);
 }
 
 /** Opciones de rol que PUEDO asignar en esta org. */
