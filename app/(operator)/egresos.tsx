@@ -159,7 +159,7 @@ export default function EgresosOperador() {
     setUploadingReceipt(true);
     setMsg("");
     try {
-      const uploaded = await pickAndUploadFile(`expenses/${orgId}/${boardId}`, token);
+      const uploaded = await pickAndUploadFile({ orgId, purpose: "expense-receipt", boardId }, token);
       if (!uploaded) return;
       setReceiptFileId(uploaded.fileId);
       setReceiptFileName(uploaded.fileName);

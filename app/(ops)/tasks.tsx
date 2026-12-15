@@ -2,6 +2,7 @@
 
 import { AuthImgWeb, AuthVideoWeb } from "@/components/auth-media-web";
 import { apiAuth } from "@/lib/api";
+import { ACCEPTED_TYPES, fileUrl, uploadFile } from "@/lib/files";
 import { landingRouteFor } from "@/lib/roles";
 import { useApp } from "@/lib/store";
 import { Picker } from "@react-native-picker/picker";
@@ -83,7 +84,6 @@ type Attachment = {
   url: string;
 };
 
-type PresignResp = { key: string; uploadUrl: string };
 type CompleteResp = Attachment;
 
 type CommentDto = {
@@ -183,12 +183,14 @@ async function fetchTaskAttachments(boardId: string, taskId: string) {
   ) as Promise<Attachment[]>;
 }
 
-async function presignAttachment(boardId: string, taskId: string, contentType: string, size: number) {
-  return apiAuth(
-    `/board/${boardId}/tasks/${taskId}/attachments/presign`,
-    "POST",
-    { contentType, size }
-  ) as Promise<PresignResp>;
+// S2-04: ya no hay URL pre-firmada. La subida es POST /files (purpose=task-attachment, key del servidor)
+// y después complete, que valida que la key sea de la org del board.
+async function uploadTaskFile(
+  orgId: string,
+  boardId: string,
+  file: { uri: string; name: string; mimeType?: string; size?: number; webFile?: File }
+) {
+  return uploadFile({ orgId, purpose: "task-attachment", boardId, file, token: getToken() });
 }
 
 async function completeAttachment(boardId: string, taskId: string, key: string, contentType: string, size: number) {
@@ -573,9 +575,8 @@ function isOffice(att: Attachment) {
     /\.(docx?|xlsx?|pptx?)$/i.test(att.url)
   );
 }
-function officeViewerUrl(url: string) {
-  return `https://docs.google.com/gview?embedded=1&url=${encodeURIComponent(url)}`;
-}
+// S2-04: se quitó el visor de Google Docs (filtraba la URL a un tercero y no funciona con token):
+// los documentos de Office se descargan.
 
 /* ======================= VideoThumb (fix) ======================= */
 
@@ -644,18 +645,8 @@ function AttachmentPreviewModal({
   );
   const useTextWithAuth = isWeb ? Web!.useTextWithAuth : () => undefined;
 
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
-  const apiFileUrl = (att: Attachment | string) =>
-    typeof att === "string"
-      ? att.includes("/minio/")
-        ? `${API_BASE}/condos/api/files/${att.split("/condos-attachments/")[1]
-        }`
-        : att
-      : att.url.includes("/minio/")
-        ? `${API_BASE}/condos/api/files/${att.key}`
-        : att.url;
-
-  const urlForView = apiFileUrl(attachment);
+  // S2-04: siempre por la API con token (lib/files.ts)
+  const urlForView = fileUrl(attachment.key);
 
   const _isImage = isImage(attachment);
   const _isVideo = isVideo(attachment);
@@ -663,11 +654,6 @@ function AttachmentPreviewModal({
   const _isText = isText(attachment);
   const _isOffice = isOffice(attachment);
 
-  const docUrl = _isOffice
-    ? `https://docs.google.com/gview?embedded=1&url=${encodeURIComponent(
-      urlForView
-    )}`
-    : urlForView;
   const textBody = useTextWithAuth(urlForView);
 
   return (
@@ -882,6 +868,8 @@ function TaskAttachments({
   refetchTaskAttachments: (boardId: string, taskId: string) => Promise<void>;
   addAttachment: (taskId: string, att: Attachment) => void;
 }) {
+  const me = useApp((st) => st.me);
+  const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
   const TILE_W = 160;
   const TILE_H = 90;
   const RAIL_H = TILE_H + 26;
@@ -895,29 +883,20 @@ function TaskAttachments({
   };
 
   const webInputRef = useRef<HTMLInputElement | null>(null);
-  const WEB_ACCEPT =
-    ".png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.mp4,.mov,.webm,.mkv,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx";
+  // S2-04: solo lo que acepta el servidor (magic bytes): imágenes PNG/JPEG/WEBP, PDF y DOCX.
+  const WEB_ACCEPT = ".png,.jpg,.jpeg,.webp,.pdf,.docx";
 
   const onPickWeb = async (file: File) => {
     try {
       const mime = file.type || guessMimeFromName(file.name);
-      const size = file.size ?? 0;
-      const { key, uploadUrl } = await presignAttachment(
-        boardId,
-        taskId,
-        mime,
-        size
-      );
-      const up = await fetch(uploadUrl, {
-        method: "PUT",
-        headers: {
-          "Content-Type": mime,
-          ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
-        },
-        body: file,
+      const stored = await uploadTaskFile(orgId, boardId, {
+        uri: "",
+        name: file.name,
+        mimeType: mime,
+        size: file.size ?? 0,
+        webFile: file,
       });
-      if (!up.ok) throw new Error(`Upload failed: ${up.status}`);
-      const saved = await completeAttachment(boardId, taskId, key, mime, size);
+      const saved = await completeAttachment(boardId, taskId, stored.key, stored.contentType, stored.size);
       addAttachment(taskId, saved);
       await refetchTaskAttachments(boardId, taskId);
       alert("✅ Adjuntado");
@@ -951,7 +930,7 @@ function TaskAttachments({
           return;
         }
         const camRes = await ImagePicker.launchCameraAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.All,
+          mediaTypes: ImagePicker.MediaTypeOptions.Images, // S2-04: el servidor no acepta video
         });
         if (!camRes.canceled && camRes.assets[0]) {
           fileUri = camRes.assets[0].uri;
@@ -961,7 +940,7 @@ function TaskAttachments({
         }
       } else {
         const res = await DocumentPicker.getDocumentAsync({
-          type: "*/*",
+          type: ACCEPTED_TYPES,
           copyToCacheDirectory: true,
         });
         if (!res.canceled && res.assets?.[0]) {
@@ -975,29 +954,8 @@ function TaskAttachments({
 
       if (!fileUri) return;
 
-      const { key, uploadUrl } = await presignAttachment(
-        boardId,
-        taskId,
-        mime,
-        size
-      );
-
-      const result = await FileSystem.uploadAsync(uploadUrl, fileUri, {
-        httpMethod: "PUT",
-        uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-        headers: {
-          "Content-Type": mime,
-          ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
-        },
-      });
-
-      if (result.status < 200 || result.status >= 300) {
-        throw new Error(
-          `Upload failed: ${result.status} ${result.body || ""}`
-        );
-      }
-
-      const saved = await completeAttachment(boardId, taskId, key, mime, size);
+      const stored = await uploadTaskFile(orgId, boardId, { uri: fileUri, name, mimeType: mime, size });
+      const saved = await completeAttachment(boardId, taskId, stored.key, stored.contentType, stored.size);
       addAttachment(taskId, saved);
       await refetchTaskAttachments(boardId, taskId);
       alert("✅ Adjuntado");
@@ -1052,17 +1010,7 @@ function TaskAttachments({
             const isVid = isVideo(att);
             const isDoc =
               isPdf(att) || isText(att) || isOffice(att);
-            const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
-            const apiFileUrl = (att: Attachment | string) =>
-              typeof att === "string"
-                ? att.includes("/minio/")
-                  ? `${API_BASE}/condos/api/files/${att.split("/condos-attachments/")[1]
-                  }`
-                  : att
-                : att.url.includes("/minio/")
-                  ? `${API_BASE}/condos/api/files/${att.key}`
-                  : att.url;
-            const urlForView = apiFileUrl(att);
+            const urlForView = fileUrl(att.key); // S2-04
 
             return (
               <Pressable

@@ -241,8 +241,10 @@ export default function PagosOperador() {
     setUploadingReceipt(true);
     setMsg("");
     try {
-      const uploaded = await pickAndUploadFile(`payments/${orgId}/${unitId}`, token, [
-        "image/*",
+      const uploaded = await pickAndUploadFile({ orgId, purpose: "payment-receipt", unitId }, token, [
+        "image/png",
+        "image/jpeg",
+        "image/webp",
         "application/pdf",
       ]);
       if (!uploaded) return; // canceló el picker
