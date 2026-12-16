@@ -1,90 +1,126 @@
 // app/(condomino)/mis-pagos.tsx
-import * as FileSystem from "expo-file-system";
+// S3-06 (D-4 + D-6): estado de cuenta claro y en español, con el resumen de S3-05 (`summary`, nunca calculado
+// a partir de la lista) y la unidad seleccionada en el shell. Fechas en CDMX y enums traducidos en @/theme.
+import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import React, { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
-import { apiAuth, BASE } from "../../lib/api";
-import { useMyUnits } from "../../lib/condomino";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Platform, Text, useWindowDimensions, View } from "react-native";
+import { BASE, apiAuth } from "../../lib/api";
+import { pickSelectedUnit, useMyUnits, useSelectedUnitStore } from "../../lib/condomino";
 import { useApp } from "../../lib/store";
+import type { AccountStatement, ChargeDto, PaymentDto } from "../../lib/types/api";
+import {
+  Badge, Button, Card, ChargeStatusBadge, EmptyState, ErrorState, ListRow, LoadingState, MoneyText, PageHeader,
+  ProgressBar, ReconciliationBadge, Screen, Skeleton, Tabs, color, formatDate, formatMoney, layout,
+  paymentMethodLabel, space, toNumber, type, useToast,
+} from "@/theme";
 
-const ui = {
-  bg: "#FBF1E1",
-  surface: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  danger: "#DC2626",
-  success: "#16A34A",
+const PAGE_SIZE = 50;
+type Tab = "charges" | "payments";
+
+const methodIcon: Record<string, any> = {
+  TRANSFER: "swap-horizontal-outline",
+  CASH: "cash-outline",
+  CARD: "card-outline",
+  DEPOSIT: "business-outline",
 };
 
-type Charge = {
-  id: string;
-  concept: string;
-  amount: number;
-  paidAmount?: number;
-  period?: string;
-  dueDate?: string;
-  status: string;
-};
+const isOverdue = (c: ChargeDto, now: number) =>
+  c.status === "OVERDUE" || ((c.status === "PENDING" || c.status === "PARTIALLY_PAID") && !!c.dueDate && new Date(c.dueDate).getTime() < now);
 
-type Payment = {
-  id: string;
-  amount: number;
-  method: string;
-  reconciliationStatus: string;
-  reportedAt?: string;
-};
-
-type Statement = {
-  unitId: string;
-  totalCharged: number;
-  totalPaid: number;
-  balance: number;
-  creditBalance?: number;
-  charges: Charge[];
-  payments: Payment[];
-};
-
-function money(n?: number) {
-  const v = typeof n === "number" ? n : 0;
-  return v.toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+/** Vencidos primero, luego pendientes por fecha ascendente, luego pagados y cancelados por fecha descendente. */
+function sortCharges(list: ChargeDto[], now: number): ChargeDto[] {
+  const rank = (c: ChargeDto) => (isOverdue(c, now) ? 0 : c.status === "PENDING" || c.status === "PARTIALLY_PAID" ? 1 : 2);
+  const t = (c: ChargeDto) => (c.dueDate ? new Date(c.dueDate).getTime() : 0);
+  return [...list].sort((a, b) => rank(a) - rank(b) || (rank(a) < 2 ? t(a) - t(b) : t(b) - t(a)));
 }
 
-function fmtDate(s?: string) {
-  if (!s) return "—";
-  try {
-    return new Date(s).toLocaleDateString("es-MX");
-  } catch {
-    return s;
+function chargeSubtitle(c: ChargeDto, now: number): string {
+  if (c.status === "CANCELLED") return "Cancelado por la administración";
+  const due = formatDate(c.dueDate);
+  const past = isOverdue(c, now) || c.status === "PAID";
+  const base = c.dueDate ? `${past ? "Venció" : "Vence"} el ${due}` : "";
+  if (c.status === "PARTIALLY_PAID") {
+    return `${base}${base ? " · " : ""}Pagaste ${formatMoney(c.paidAmount)} de ${formatMoney(c.amount)}`;
   }
+  return base;
 }
 
-export default function MisPagos() {
+export default function EstadoDeCuenta() {
   const { token } = useApp();
-  const { units, loading: unitsLoading, error: unitsError } = useMyUnits();
-  const [statements, setStatements] = useState<Record<string, Statement>>({});
-  const [loading, setLoading] = useState(true);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [downloadError, setDownloadError] = useState("");
+  const toast = useToast();
+  const { width } = useWindowDimensions();
+  const isMobile = width < layout.breakpointMobile;
+  const { units, loading: unitsLoading, error: unitsError, reload: reloadUnits } = useMyUnits();
+  const selectedId = useSelectedUnitStore((s) => s.unitId);
+  const unit = pickSelectedUnit(units, selectedId);
 
-  const downloadStatementCsv = async (unitId: string, orgId: string) => {
-    setDownloadingId(unitId);
-    setDownloadError("");
+  const [tab, setTab] = useState<Tab>("charges");
+  const [st, setSt] = useState<AccountStatement | null>(null);
+  const [charges, setCharges] = useState<ChargeDto[]>([]);
+  const [payments, setPayments] = useState<PaymentDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const now = Date.now();
+
+  const fetchPage = useCallback(async (chargesPage: number, paymentsPage: number) => {
+    if (!unit) return null;
+    return (await apiAuth(
+      `/billing/account-statement?orgId=${encodeURIComponent(unit.orgId)}&unitId=${encodeURIComponent(unit.id)}` +
+        `&order=desc&chargesSize=${PAGE_SIZE}&paymentsSize=${PAGE_SIZE}&chargesPage=${chargesPage}&paymentsPage=${paymentsPage}`,
+      "GET"
+    )) as AccountStatement;
+  }, [unit?.id, unit?.orgId]);
+
+  const load = useCallback(async () => {
+    if (!unit) return;
+    setLoading(true);
+    setError(false);
     try {
-      const url = `${BASE}/billing/account-statement/export/csv?orgId=${encodeURIComponent(orgId)}&unitId=${encodeURIComponent(unitId)}`;
+      const data = await fetchPage(0, 0);
+      setSt(data);
+      setCharges(data?.charges ?? []);
+      setPayments(data?.payments ?? []);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchPage, unit?.id]);
+
+  useEffect(() => { if (!unitsLoading) load(); }, [unitsLoading, load]);
+
+  const loadMore = async () => {
+    if (!st) return;
+    setLoadingMore(true);
+    try {
+      if (tab === "charges") {
+        const next = (st.chargesPage?.page ?? 0) + 1;
+        const data = await fetchPage(next, st.paymentsPage?.page ?? 0);
+        if (data) { setCharges((c) => [...c, ...data.charges]); setSt({ ...st, chargesPage: data.chargesPage }); }
+      } else {
+        const next = (st.paymentsPage?.page ?? 0) + 1;
+        const data = await fetchPage(st.chargesPage?.page ?? 0, next);
+        if (data) { setPayments((p) => [...p, ...data.payments]); setSt({ ...st, paymentsPage: data.paymentsPage }); }
+      }
+    } catch {
+      toast.show("No pudimos cargar más movimientos.", "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // El CSV se descarga con fetch + token (no se abre ninguna URL con el token en la query).
+  const downloadCsv = async () => {
+    if (!unit) return;
+    setDownloading(true);
+    try {
+      const url = `${BASE}/billing/account-statement/export/csv?orgId=${encodeURIComponent(unit.orgId)}&unitId=${encodeURIComponent(unit.id)}`;
       const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-      if (!res.ok) throw new Error(`No se pudo descargar el estado de cuenta (${res.status})`);
-      const fileName = `estado-cuenta-${unitId}.csv`;
+      if (!res.ok) throw new Error(String(res.status));
+      const fileName = `estado-cuenta-${unit.identifier.replace(/[^A-Za-z0-9_-]+/g, "-")}.csv`;
       if (Platform.OS === "web") {
         const blob = await res.blob();
         const blobUrl = URL.createObjectURL(blob);
@@ -101,304 +137,171 @@ export default function MisPagos() {
         await FileSystem.writeAsStringAsync(fileUri, text, { encoding: FileSystem.EncodingType.UTF8 });
         if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(fileUri);
       }
-    } catch (e: any) {
-      setDownloadError(e.message ?? String(e));
+    } catch {
+      toast.show("No pudimos descargar el estado de cuenta.", "error");
     } finally {
-      setDownloadingId(null);
+      setDownloading(false);
     }
   };
 
-  useEffect(() => {
-    if (unitsLoading) return;
-    (async () => {
-      setLoading(true);
-      const entries = await Promise.all(
-        units.map(async (u) => {
-          try {
-            const st: Statement = await apiAuth(
-              `/billing/account-statement?orgId=${encodeURIComponent(u.orgId)}&unitId=${encodeURIComponent(u.id)}`,
-              "GET"
-            );
-            return [u.id, st] as const;
-          } catch {
-            return [u.id, null] as const;
-          }
-        })
-      );
-      const map: Record<string, Statement> = {};
-      entries.forEach(([id, st]) => {
-        if (st) map[id] = st;
-      });
-      setStatements(map);
-      setLoading(false);
-    })();
-  }, [units, unitsLoading]);
+  const sortedCharges = useMemo(() => sortCharges(charges, now), [charges]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sortedPayments = useMemo(
+    () => [...payments].sort((a, b) => new Date(b.reportedAt ?? b.createdAt ?? 0).getTime() - new Date(a.reportedAt ?? a.createdAt ?? 0).getTime()),
+    [payments]
+  );
 
-  const busy = unitsLoading || loading;
+  const s = st?.summary;
+  const balance = toNumber(s?.balance);
+  const overdueCount = s?.overdueCount ?? 0;
 
-  return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: ui.bg }}
-      contentContainerStyle={{
-        padding: 20,
-        gap: 16,
-        ...(Platform.OS === "web" ? { alignItems: "center" } : {}),
-      }}
-    >
-      <View style={{ width: "100%", maxWidth: 900, gap: 16 }}>
-        <Card>
-          <Text style={{ fontSize: 18, fontWeight: "800", color: ui.text, marginBottom: 4 }}>
-            Mis pagos
-          </Text>
-          <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-            Cuotas, cargos y pagos de tus unidades.
-          </Text>
+  const header = (
+    <PageHeader
+      title="Estado de cuenta"
+      subtitle={unit ? unit.identifier : undefined}
+      actions={unit && !isMobile ? (
+        <Button testID="statement-csv" label="Descargar (CSV)" icon="download-outline" variant="secondary"
+          onPress={downloadCsv} loading={downloading} loadingLabel="Descargando…" />
+      ) : undefined}
+    />
+  );
+
+  if (unitsLoading || (loading && !error && !!unit)) {
+    return (
+      <Screen maxWidth={layout.readingMaxWidth}>
+        {header}
+        <Card padding="lg" testID="statement-loading">
+          <Skeleton width={120} height={14} />
+          <Skeleton width={200} height={40} />
+          <View style={{ flexDirection: "row", gap: space[4] }}><Skeleton width={90} /><Skeleton width={90} /><Skeleton width={90} /></View>
         </Card>
+        <View style={{ height: space[6] }} />
+        <Card padding="none"><LoadingState rows={3} /></Card>
+      </Screen>
+    );
+  }
 
-        {busy && (
-          <View style={{ alignItems: "center", paddingVertical: 24 }}>
-            <ActivityIndicator color={ui.primary} />
-          </View>
-        )}
+  if (unitsError || !unit) {
+    return (
+      <Screen maxWidth={layout.readingMaxWidth}>
+        {header}
+        <Card>
+          {unitsError ? (
+            <ErrorState message="No pudimos cargar tu estado de cuenta." onRetry={reloadUnits} />
+          ) : (
+            <EmptyState icon="home-outline" title="Todavía no tienes una unidad asignada"
+              description="Pide a la administración de tu condominio que te vincule a tu unidad." />
+          )}
+        </Card>
+      </Screen>
+    );
+  }
 
-        {!!unitsError && !busy && (
-          <Card tone="danger">
-            <Text style={{ color: ui.danger, fontSize: 12 }}>{unitsError}</Text>
-          </Card>
-        )}
+  if (error || !st) {
+    return (
+      <Screen maxWidth={layout.readingMaxWidth}>
+        {header}
+        <Card><ErrorState message="No pudimos cargar tu estado de cuenta." onRetry={load} /></Card>
+      </Screen>
+    );
+  }
 
-        {!!downloadError && (
-          <Card tone="danger">
-            <Text style={{ color: ui.danger, fontSize: 12 }}>{downloadError}</Text>
-          </Card>
-        )}
+  const chargesTotal = st.chargesPage?.totalElements ?? charges.length;
+  const paymentsTotal = st.paymentsPage?.totalElements ?? payments.length;
+  const hasMore = tab === "charges"
+    ? (st.chargesPage ? st.chargesPage.page + 1 < st.chargesPage.totalPages : false)
+    : (st.paymentsPage ? st.paymentsPage.page + 1 < st.paymentsPage.totalPages : false);
 
-        {!busy && !unitsError && units.length === 0 && (
-          <Card>
-            <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-              Todavía no tienes una unidad asignada. Contacta a la
-              administración de tu condominio.
-            </Text>
-          </Card>
-        )}
-
-        {!busy &&
-          units.map((u) => {
-            const st = statements[u.id];
-            return (
-              <Card key={u.id}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: 10,
-                  }}
-                >
-                  <Text style={{ fontSize: 16, fontWeight: "800", color: ui.text }}>
-                    {u.identifier}
-                  </Text>
-                  <Badge
-                    label={u.status === "ACTIVE" ? "ACTIVA" : "BAJA"}
-                    tone={u.status === "ACTIVE" ? "primary" : "default"}
-                  />
-                </View>
-
-                {!st ? (
-                  <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-                    No se pudo cargar el estado de cuenta de esta unidad.
-                  </Text>
-                ) : (
-                  <>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
-                      <SummaryTile label="Cargado" value={money(st.totalCharged)} />
-                      <SummaryTile label="Pagado" value={money(st.totalPaid)} />
-                      <SummaryTile
-                        label="Saldo"
-                        value={money(st.balance)}
-                        tone={st.balance > 0 ? "danger" : "success"}
-                      />
-                      {!!st.creditBalance && st.creditBalance > 0 && (
-                        <SummaryTile label="A favor" value={money(st.creditBalance)} tone="success" />
-                      )}
-                    </View>
-
-                    <Pressable
-                      onPress={() => downloadStatementCsv(u.id, u.orgId)}
-                      disabled={downloadingId === u.id}
-                      style={{ alignSelf: "flex-start", marginBottom: 12 }}
-                    >
-                      <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>
-                        {downloadingId === u.id ? "Descargando…" : "Descargar estado de cuenta (CSV)"}
-                      </Text>
-                    </Pressable>
-
-                    <Text style={{ fontWeight: "700", color: ui.text, fontSize: 13, marginBottom: 6 }}>
-                      Cuotas y cargos
-                    </Text>
-                    {st.charges.length === 0 ? (
-                      <Text style={{ color: ui.textMuted, fontSize: 12, marginBottom: 12 }}>
-                        Sin cargos registrados.
-                      </Text>
-                    ) : (
-                      <View style={{ gap: 6, marginBottom: 14 }}>
-                        {st.charges.map((c) => (
-                          <Row
-                            key={c.id}
-                            left={c.concept}
-                            mid={
-                              c.status === "PARTIALLY_PAID"
-                                ? `Vence: ${fmtDate(c.dueDate)} · pagado ${money(c.paidAmount)}`
-                                : `Vence: ${fmtDate(c.dueDate)}`
-                            }
-                            right={money(c.amount)}
-                            tag={c.status}
-                          />
-                        ))}
-                      </View>
-                    )}
-
-                    <Text style={{ fontWeight: "700", color: ui.text, fontSize: 13, marginBottom: 6 }}>
-                      Pagos
-                    </Text>
-                    {st.payments.length === 0 ? (
-                      <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-                        Sin pagos registrados.
-                      </Text>
-                    ) : (
-                      <View style={{ gap: 6 }}>
-                        {st.payments.map((p) => (
-                          <Row
-                            key={p.id}
-                            left={p.method}
-                            mid={`Reportado: ${fmtDate(p.reportedAt)}`}
-                            right={money(p.amount)}
-                            tag={p.reconciliationStatus}
-                          />
-                        ))}
-                      </View>
-                    )}
-                  </>
-                )}
-              </Card>
-            );
-          })}
-      </View>
-    </ScrollView>
-  );
-}
-
-function Card({
-  children,
-  tone,
-}: {
-  children: React.ReactNode;
-  tone?: "default" | "danger";
-}) {
   return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 16,
-        padding: 16,
-        backgroundColor: tone === "danger" ? "rgba(220,38,38,0.06)" : ui.surface,
-        ...(Platform.OS === "web" ? ({ boxShadow: "0 8px 24px rgba(21,19,31,0.08)" } as any) : {}),
-      }}
-    >
-      {children}
-    </View>
-  );
-}
+    <Screen maxWidth={layout.readingMaxWidth}>
+      {header}
+      {isMobile && (
+        <View style={{ marginTop: -space[3], marginBottom: space[4] }}>
+          <Button testID="statement-csv" label="Descargar (CSV)" icon="download-outline" variant="secondary"
+            onPress={downloadCsv} loading={downloading} loadingLabel="Descargando…" fullWidth />
+        </View>
+      )}
 
-function Badge({ label, tone = "default" }: { label: string; tone?: "default" | "primary" }) {
-  const isPrimary = tone === "primary";
-  return (
-    <View
-      style={{
-        borderRadius: 999,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        backgroundColor: isPrimary ? ui.primarySoft : "rgba(21,19,31,0.05)",
-        borderWidth: 1,
-        borderColor: isPrimary ? ui.primary : ui.border,
-      }}
-    >
-      <Text style={{ fontSize: 11, fontWeight: "700", color: isPrimary ? ui.primary : ui.textMuted }}>
-        {label}
-      </Text>
-    </View>
-  );
-}
+      <Card padding="lg">
+        <Text style={[type.label, { color: color.text.secondary }]}>Saldo pendiente</Text>
+        <Text testID="statement-balance" style={[type.amountLg, { color: color.text.primary }]}>{formatMoney(balance)}</Text>
+        {overdueCount > 0 ? (
+          <Badge testID="statement-overdue-badge" tone="error" icon="alert-circle"
+            label={`${overdueCount} ${overdueCount === 1 ? "cargo vencido" : "cargos vencidos"} · ${formatMoney(s?.overdue)}`} />
+        ) : balance === 0 ? (
+          <Badge tone="success" icon="checkmark-circle" label="Estás al día" />
+        ) : null}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], borderTopWidth: 1, borderTopColor: color.border.subtle, paddingTop: space[3], marginTop: space[1] }}>
+          {[
+            { label: "Cargado", value: s?.totalCharged, id: "statement-charged" },
+            { label: "Pagado", value: s?.totalPaid, id: "statement-paid" },
+            { label: "Saldo a favor", value: s?.creditBalance, id: "statement-credit" },
+          ].map((k) => (
+            <View key={k.id} style={{ flex: 1, minWidth: 96 }}>
+              <Text style={[type.caption, { color: color.text.muted }]}>{k.label}</Text>
+              <Text testID={k.id} style={[type.amount, { color: color.text.primary }]}>{formatMoney(k.value)}</Text>
+            </View>
+          ))}
+        </View>
+      </Card>
 
-function SummaryTile({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone?: "danger" | "success";
-}) {
-  const color = tone === "danger" ? ui.danger : tone === "success" ? ui.success : ui.text;
-  return (
-    <View
-      style={{
-        flexGrow: 1,
-        minWidth: 140,
-        borderWidth: 1,
-        borderColor: ui.borderSoft,
-        borderRadius: 12,
-        padding: 10,
-      }}
-    >
-      <Text style={{ color: ui.textMuted, fontSize: 11 }}>{label}</Text>
-      <Text style={{ color, fontWeight: "800", fontSize: 16 }}>{value}</Text>
-    </View>
-  );
-}
-
-function Row({
-  left,
-  mid,
-  right,
-  tag,
-}: {
-  left: string;
-  mid?: string;
-  right: string;
-  tag?: string;
-}) {
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        borderWidth: 1,
-        borderColor: ui.borderSoft,
-        borderRadius: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        gap: 8,
-      }}
-    >
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: ui.text, fontSize: 13, fontWeight: "600" }} numberOfLines={1}>
-          {left}
-        </Text>
-        {!!mid && (
-          <Text style={{ color: ui.textMuted, fontSize: 11 }} numberOfLines={1}>
-            {mid}
-          </Text>
+      <View style={{ height: space[6] }} />
+      <Tabs<Tab>
+        value={tab}
+        onChange={setTab}
+        items={[
+          { value: "charges", label: "Cargos", count: chargesTotal, testID: "statement-tab-charges" },
+          { value: "payments", label: "Pagos", count: paymentsTotal, testID: "statement-tab-payments" },
+        ]}
+      />
+      <Card padding="none" style={{ borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTopWidth: 0 }}>
+        {tab === "charges" ? (
+          sortedCharges.length === 0 ? (
+            <EmptyState icon="document-text-outline" title="Aún no tienes cargos"
+              description="Cuando la administración genere tus cuotas, aquí verás cada cargo, su fecha de vencimiento y tus pagos." />
+          ) : (
+            sortedCharges.map((c, i) => {
+              const cancelled = c.status === "CANCELLED";
+              const partial = c.status === "PARTIALLY_PAID";
+              const pct = partial && toNumber(c.amount) > 0 ? (toNumber(c.paidAmount) / toNumber(c.amount)) * 100 : 0;
+              return (
+                <ListRow
+                  key={c.id}
+                  testID="statement-row"
+                  last={i === sortedCharges.length - 1}
+                  title={c.concept}
+                  titleLines={isMobile ? 2 : 1}
+                  muted={cancelled}
+                  subtitle={chargeSubtitle(c, now)}
+                  footer={partial ? <View style={{ marginTop: space[1] }}><ProgressBar value={pct} label={`Pagado ${Math.round(pct)} %`} /></View> : undefined}
+                  trailing={<MoneyText amount={c.amount} strike={cancelled} tone={cancelled ? "muted" : "default"} />}
+                  trailingSub={<ChargeStatusBadge status={c.status} />}
+                />
+              );
+            })
+          )
+        ) : sortedPayments.length === 0 ? (
+          <EmptyState icon="receipt-outline" title="Aún no hay pagos registrados"
+            description="Cuando la administración registre o confirme un pago, aparecerá aquí." />
+        ) : (
+          sortedPayments.map((p, i) => (
+            <ListRow
+              key={p.id}
+              testID="statement-row"
+              last={i === sortedPayments.length - 1}
+              leadingIcon={methodIcon[String(p.method)] ?? "wallet-outline"}
+              title={paymentMethodLabel(p.method)}
+              subtitle={`Reportado el ${formatDate(p.reportedAt ?? p.createdAt)}`}
+              trailing={<MoneyText amount={p.amount} />}
+              trailingSub={<ReconciliationBadge status={p.reconciliationStatus} />}
+            />
+          ))
         )}
-      </View>
-      <View style={{ alignItems: "flex-end" }}>
-        <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }}>{right}</Text>
-        {!!tag && (
-          <Text style={{ color: ui.textMuted, fontSize: 10 }}>{tag}</Text>
-        )}
-      </View>
-    </View>
+      </Card>
+      {hasMore && (
+        <View style={{ marginTop: space[4], alignItems: "center" }}>
+          <Button testID="statement-load-more" label="Cargar más" variant="secondary" onPress={loadMore} loading={loadingMore} />
+        </View>
+      )}
+    </Screen>
   );
 }

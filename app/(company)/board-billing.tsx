@@ -1,4 +1,5 @@
 // app/(company)/board-billing.tsx
+import { ChargeStatusBadge, ReconciliationBadge, paymentMethodLabel } from "@/theme";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
@@ -513,10 +514,6 @@ export default function BoardBillingScreen() {
     }
   };
 
-  const chargeStatusTone = (s: ChargeStatus) =>
-    s === "PAID" ? "ok" : s === "OVERDUE" || s === "CANCELLED" ? "bad" : "warn";
-  const reconTone = (s: ReconciliationStatus) =>
-    s === "RECONCILED" ? "ok" : s === "REJECTED" ? "bad" : "warn";
 
   return (
     <SafeAreaView style={{
@@ -674,7 +671,7 @@ export default function BoardBillingScreen() {
                     </Text>
                     {importRows.slice(0, 10).map((r, i) => (
                       <Text key={i} style={{ color: ui.textMuted, fontSize: 11 }}>
-                        {r.unitIdentifier} — {money(r.amount)} — {r.method}
+                        {r.unitIdentifier} — {money(r.amount)} — {paymentMethodLabel(r.method)}
                       </Text>
                     ))}
                     {importRows.length > 10 && (
@@ -852,10 +849,8 @@ export default function BoardBillingScreen() {
                           <Text style={{ color: ui.text, fontSize: 12, fontWeight: "700" }}>
                             {money(c.amount)}
                           </Text>
-                          <StatusPill
-                            label={c.status}
-                            tone={chargeStatusTone(c.status)}
-                          />
+                          {/* S3-06: estado traducido con ícono (sin enums del backend) */}
+                          <ChargeStatusBadge status={c.status} />
                         </View>
                       </Pressable>
                     ))}
@@ -928,7 +923,7 @@ export default function BoardBillingScreen() {
                                     fontSize: 11,
                                   }}
                                 >
-                                  {m}
+                                  {paymentMethodLabel(m)}
                                 </Text>
                               </Pressable>
                             ))}
@@ -1035,17 +1030,14 @@ export default function BoardBillingScreen() {
                       >
                         <View>
                           <Text style={{ color: ui.text, fontSize: 12 }}>
-                            {money(p.amount)} · {p.method}
+                            {money(p.amount)} · {paymentMethodLabel(p.method)}
                           </Text>
                           <Text style={{ color: ui.textMuted, fontSize: 10 }}>
                             cubre {p.chargeIds.length} cargo(s)
                           </Text>
                         </View>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <StatusPill
-                            label={p.reconciliationStatus}
-                            tone={reconTone(p.reconciliationStatus)}
-                          />
+                          <ReconciliationBadge status={p.reconciliationStatus} />
                           {p.receiptFileId && (
                             <PillButton
                               label="Ver comprobante"
