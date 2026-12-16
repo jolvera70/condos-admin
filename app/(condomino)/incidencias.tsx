@@ -189,7 +189,7 @@ export default function IncidenciasCondomino() {
       if (taskId && evidence.length > 0) {
         for (const file of evidence) {
           try {
-            await uploadEvidence(selectedUnit.boardId, taskId, file, token);
+            await uploadEvidence(selectedUnit.orgId, selectedUnit.boardId, taskId, file, token);
           } catch {
             evidenceErrors++;
           }

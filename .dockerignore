@@ -4,3 +4,6 @@ dist
 .expo
 .vscode
 *.log
+# S2-12: nunca copiar .env a la imagen; la URL de la API entra como build-arg
+.env
+.env.*

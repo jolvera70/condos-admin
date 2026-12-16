@@ -14,13 +14,14 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { pickAndUploadFile } from "../../lib/attachments";
+import { openFile } from "../../lib/files";
 import { apiAuth } from "../../lib/api";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
 const condosLogo = require("../../assets/images/iconCondos.png");
 
 import * as XLSX from "xlsx";
-const API_BASE = process.env.EXPO_PUBLIC_API_BASE ?? "";
 
 /* ========= Tema (igual que board-units.tsx) ========= */
 const ui = {
@@ -318,53 +319,19 @@ export default function BoardBillingScreen() {
   const [receiptFileName, setReceiptFileName] = useState<string | null>(null);
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
 
+  // S2-04: la key la genera el servidor (POST /files, purpose=payment-receipt) y se valida contra el JWT.
   const pickAndUploadReceipt = async () => {
     if (!selectedUnitId) return;
     try {
-      const res = await DocumentPicker.getDocumentAsync({
-        type: ["image/*", "application/pdf"],
-        copyToCacheDirectory: true,
-      });
-      if (res.canceled || !res.assets?.[0]) return;
-      const f = res.assets[0];
-      const mime = f.mimeType ?? "application/octet-stream";
-      const safeName = (f.name ?? "comprobante").replace(/[^a-zA-Z0-9._-]/g, "_");
-      const key = `payments/${orgId}/${selectedUnitId}/${Date.now()}-${safeName}`;
-      const uploadUrl = `${API_BASE}/files/${key}`;
-
       setUploadingReceipt(true);
-
-      if (Platform.OS === "web") {
-        // expo-file-system (uploadAsync/FileSystemUploadType) no existe en web;
-        // en web, expo-document-picker expone el archivo real del navegador en `f.file`.
-        const webFile = (f as any).file as File | undefined;
-        if (!webFile) throw new Error("No se pudo leer el archivo seleccionado (web).");
-
-        const resp = await fetch(uploadUrl, {
-          method: "PUT",
-          headers: {
-            "Content-Type": mime,
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: webFile,
-        });
-        if (!resp.ok) throw new Error(`Subida falló: ${resp.status}`);
-      } else {
-        const result = await FileSystem.uploadAsync(uploadUrl, f.uri, {
-          httpMethod: "PUT",
-          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-          headers: {
-            "Content-Type": mime,
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-        });
-        if (result.status < 200 || result.status >= 300) {
-          throw new Error(`Subida falló: ${result.status}`);
-        }
-      }
-
-      setReceiptFileId(key);
-      setReceiptFileName(f.name ?? "comprobante");
+      const uploaded = await pickAndUploadFile(
+        { orgId: String(orgId), purpose: "payment-receipt", unitId: selectedUnitId },
+        token,
+        ["image/png", "image/jpeg", "image/webp", "application/pdf"]
+      );
+      if (!uploaded) return; // canceló el picker
+      setReceiptFileId(uploaded.fileId);
+      setReceiptFileName(uploaded.fileName);
       setMsg("Comprobante adjuntado ✅");
     } catch (e: any) {
       setMsg("Error subiendo comprobante: " + (e.message ?? String(e)));
@@ -497,19 +464,7 @@ export default function BoardBillingScreen() {
 
   const viewReceipt = async (fileId: string) => {
     try {
-      const url = `${API_BASE}/files/${fileId}`;
-      if (Platform.OS === "web") {
-        const res = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!res.ok) throw new Error(`No se pudo abrir el comprobante (${res.status})`);
-        const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        window.open(blobUrl, "_blank");
-      } else {
-        // En nativo, la descarga autenticada requiere otro flujo (fuera de alcance de esta versión).
-        setMsg("Ver comprobante desde móvil aún no está soportado, ábrelo desde la versión web.");
-      }
+      await openFile(fileId, token); // S2-04: descarga autenticada (lib/files.ts)
     } catch (e: any) {
       setMsg(e.message ?? String(e));
     }

@@ -152,7 +152,7 @@ export default function BoardAnnouncementsScreen() {
     setUploadingAttachment(true);
     setMsg("");
     try {
-      const uploaded = await pickAndUploadFile(`announcements/${orgId}/${boardId}`, token);
+      const uploaded = await pickAndUploadFile({ orgId, purpose: "announcement", boardId }, token);
       if (!uploaded) return;
       setAttachmentFileId(uploaded.fileId);
       setAttachmentFileName(uploaded.fileName);

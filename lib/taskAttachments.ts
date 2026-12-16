@@ -1,8 +1,7 @@
 // lib/taskAttachments.ts
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system/legacy";
-import { Platform } from "react-native";
-import { apiAuth, BASE } from "./api";
+import { apiAuth } from "./api";
+import { fileUrl, uploadFile } from "./files";
 
 export type PickedEvidence = {
   uri: string;
@@ -23,7 +22,7 @@ export type TaskAttachment = {
 /** Abre el selector de imágenes (foto/evidencia) sin subirla todavía — se sube hasta que exista la tarea. */
 export async function pickEvidence(): Promise<PickedEvidence | null> {
   const res = await DocumentPicker.getDocumentAsync({
-    type: ["image/*"],
+    type: ["image/png", "image/jpeg", "image/webp"],
     copyToCacheDirectory: true,
   });
   if (res.canceled || !res.assets?.[0]) return null;
@@ -38,52 +37,28 @@ export async function pickEvidence(): Promise<PickedEvidence | null> {
 }
 
 /**
- * Sube una evidencia ya elegida a una tarea existente: presign -> PUT del
- * binario -> complete (registra el adjunto en Mongo, igual que el Kanban
- * de tareas en (ops)/tasks.tsx).
+ * S2-04: sube una evidencia a una tarea existente: POST /files (purpose=task-attachment, key del
+ * servidor) → complete (registra el adjunto; el servidor valida que la key sea de la org del board).
  */
 export async function uploadEvidence(
+  orgId: string,
   boardId: string,
   taskId: string,
   file: PickedEvidence,
   token: string | null | undefined
 ): Promise<TaskAttachment> {
-  const presign = await apiAuth(`/board/${boardId}/tasks/${taskId}/attachments/presign`, "POST", {
-    contentType: file.mimeType,
-    size: file.size,
+  const stored = await uploadFile({
+    orgId,
+    purpose: "task-attachment",
+    boardId,
+    token,
+    file: { uri: file.uri, name: file.name, mimeType: file.mimeType, size: file.size, webFile: file.webFile },
   });
-  const key = String(presign.key);
-  const uploadUrl = String(presign.uploadUrl);
-
-  if (Platform.OS === "web") {
-    if (!file.webFile) throw new Error("No se pudo leer el archivo seleccionado (web).");
-    const resp = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: {
-        "Content-Type": file.mimeType,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: file.webFile,
-    });
-    if (!resp.ok) throw new Error(`Subida falló: ${resp.status}`);
-  } else {
-    const result = await FileSystem.uploadAsync(uploadUrl, file.uri, {
-      httpMethod: "PUT",
-      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: {
-        "Content-Type": file.mimeType,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    if (result.status < 200 || result.status >= 300) {
-      throw new Error(`Subida falló: ${result.status}`);
-    }
-  }
 
   const completed = await apiAuth(`/board/${boardId}/tasks/${taskId}/attachments/complete`, "POST", {
-    key,
-    contentType: file.mimeType,
-    size: file.size,
+    key: stored.key,
+    contentType: stored.contentType,
+    size: stored.size,
   });
 
   return {
@@ -91,6 +66,6 @@ export async function uploadEvidence(
     key: String(completed.key),
     contentType: String(completed.contentType),
     size: Number(completed.size ?? 0),
-    url: String(completed.url ?? `${BASE}/files/${key}`),
+    url: String(completed.url ?? fileUrl(stored.key)),
   };
 }

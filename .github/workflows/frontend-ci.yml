@@ -1,0 +1,223 @@
+# S2-12 (parte FE de S2-07). Origen: condomina team/devops-proposals/frontend-ci.yml
+# Repo: jolvera70/condos-admin (Expo 54 / RN 0.81 / TypeScript). Relanzamiento SOLO web (D4).
+#
+# Jobs:
+#   typecheck : npm ci limpio + `tsc --noEmit` como compuerta "no aumentar": cuenta los errores y
+#               falla si superan la línea base versionada en `.tsc-baseline` (33 tras S2-04/S2-07).
+#               Si hay MENOS, pasa y avisa que conviene bajar la línea base (QA-S2-07e).
+#   web-build : `npx expo export -p web` (compuerta DURA; detecta deps faltantes de lib/auth.ts,
+#               QA-S2-07f) y verifica que el bundle no traiga ngrok ni .env (QA-S2-07g).
+#   gitleaks  : binario oficial con checksum y la MISMA config fija que el backend (S1-SEC-13).
+#   publish   : solo push a main y tags v*. Imagen nginx con la URL de la API como build-arg.
+#               main -> condos-web:sha-<7> (+ :main, nunca usado en prod).
+#               tag  -> re-etiqueta sha-<7> a vX.Y.Z SIN recompilar (environment `production`,
+#                       aprobación de Jorge) y verifica el digest. Nunca sobrescribe un vX.Y.Z.
+# Seguridad: permissions contents:read por defecto; packages:write solo en publish; actions por SHA;
+# persist-credentials:false; sin pull_request_target (los PRs de forks no ven secretos ni publican).
+#
+# Requisitos en el repo del frontend (parte FE de S2-07):
+#   - `.tsc-baseline` con el número (p. ej. `33`).
+#   - `.env` fuera de git (`git rm --cached .env`, en .gitignore) y `.env.example`.
+#   - expo-secure-store y @react-native-async-storage/async-storage en package.json (`npx expo install`).
+#   - Dockerfile: antes de `RUN npx expo export -p web` agregar
+#         ARG EXPO_PUBLIC_API_BASE
+#         ENV EXPO_PUBLIC_API_BASE=$EXPO_PUBLIC_API_BASE
+#     y NO copiar `.env` (agregar `.env*` a .dockerignore). EXPO_PUBLIC_NGROK_URL se elimina.
+#   - Variable de repo EXPO_PUBLIC_API_BASE_PROD=https://api.condosadmin.site/condos/api (valor público; incluye /condos/api, igual que .env.example).
+#   - Environment `production` (required reviewers = Jorge; deployment branches = tags v*).
+name: frontend-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: frontend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  IMAGE: ghcr.io/${{ github.repository_owner }}/condos-web
+
+jobs:
+  typecheck:
+    name: TypeScript (no aumentar)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: tsc contra la línea base
+        run: |
+          set -euo pipefail
+          baseline="$(tr -dc '0-9' < .tsc-baseline)"
+          [[ -n "$baseline" ]] || { echo "::error::.tsc-baseline vacío"; exit 1; }
+          npx tsc --noEmit > tsc.log 2>&1 || true
+          count="$(grep -c 'error TS' tsc.log || true)"
+          echo "errores TS: ${count} (línea base ${baseline})"
+          if (( count > baseline )); then
+            grep 'error TS' tsc.log | tail -n 50
+            echo "::error::hay ${count} errores TS, más que la línea base (${baseline})"; exit 1
+          elif (( count < baseline )); then
+            echo "::warning::${count} errores TS (< ${baseline}): baja .tsc-baseline a ${count}"
+          fi
+
+  web-build:
+    name: Expo export (web)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_PUBLIC_API_BASE: ${{ vars.EXPO_PUBLIC_API_BASE_PROD }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Sin caché de npm a propósito: npm ci limpio detecta dependencias no declaradas (QA-S2-07f).
+      - run: npm ci
+      - run: npx expo export -p web
+      - name: El bundle no trae ngrok ni .env (QA-S2-07g)
+        run: |
+          set -euo pipefail
+          if grep -rIl -e 'ngrok' -e 'EXPO_PUBLIC_NGROK_URL' dist/; then
+            echo "::error::el export web contiene referencias a ngrok"; exit 1
+          fi
+          if find dist -name '.env*' | grep -q .; then echo "::error::hay .env en dist/"; exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-dist
+          path: dist
+          retention-days: 7
+
+  secrets-scan:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+      GITLEAKS_CONFIG_SHA256: "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Instalar gitleaks (checksum verificado)
+        run: |
+          set -euo pipefail
+          tgz="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tgz}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks/noignore"
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks/gitleaks.toml" \
+            "https://raw.githubusercontent.com/gitleaks/gitleaks/v${GITLEAKS_VERSION}/config/gitleaks.toml"
+          echo "${GITLEAKS_CONFIG_SHA256}  $RUNNER_TEMP/gitleaks/gitleaks.toml" | sha256sum -c -
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: Escanear commits del PR / push
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then range="${PR_BASE}..${PR_HEAD}"
+          elif [ "$EVENT" = "push" ] && [ -n "${PUSH_BEFORE}" ] && [ "${PUSH_BEFORE}" != "0000000000000000000000000000000000000000" ]; then range="${PUSH_BEFORE}..${SHA}"
+          else range="-1 ${SHA}"; fi
+          unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
+          gitleaks git --no-banner --redact --exit-code 1 \
+            --config "$RUNNER_TEMP/gitleaks/gitleaks.toml" \
+            --gitleaks-ignore-path "$RUNNER_TEMP/gitleaks/noignore" \
+            --ignore-gitleaks-allow --log-opts="${range}" .
+
+  publish-main:
+    name: Publicar condos-web (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [typecheck, web-build, secrets-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: meta
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          push: true
+          build-args: |
+            EXPO_PUBLIC_API_BASE=${{ vars.EXPO_PUBLIC_API_BASE_PROD }}
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ steps.meta.outputs.short }}
+            ${{ env.IMAGE }}:main
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: false
+
+  promote-tag:
+    name: Promover sha-<7> a ${{ github.ref_name }}
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [typecheck, web-build, secrets-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validar tag y que el commit esté en main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || { echo "::error::tag inválido"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::el commit no está en main"; exit 1; }
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Re-etiquetar sin recompilar y verificar digest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          src="${IMAGE}:sha-${GITHUB_SHA::7}"; dst="${IMAGE}:${TAG}"
+          want="$(docker buildx imagetools inspect "$src" --format '{{.Manifest.Digest}}')" \
+            || { echo "::error::no existe $src (¿CI de main sigue corriendo?)"; exit 1; }
+          if docker buildx imagetools inspect "$dst" >/dev/null 2>&1; then echo "::error::$dst ya existe"; exit 1; fi
+          docker buildx imagetools create --tag "$dst" "$src"
+          got="$(docker buildx imagetools inspect "$dst" --format '{{.Manifest.Digest}}')"
+          [[ "$want" == "$got" ]] || { echo "::error::digest distinto ($got vs $want)"; exit 1; }
+          echo "condos-web ${TAG}: \`${got}\`" >> "$GITHUB_STEP_SUMMARY"

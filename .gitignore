@@ -46,3 +46,8 @@ env.prod
 .env.prod
 .idea/
 *.patch
+
+# S2-12: variables locales fuera de git (la plantilla es .env.example)
+.env
+.env.*
+!.env.example

@@ -9,7 +9,7 @@ type ApiError = Error & { status?: number };
 /**
  * Prioridad para resolver BASE:
  * 1) EXPO_PUBLIC_API_BASE o EXPO_PUBLIC_API (p. ej. http://206.189.69.68/condos/api)
- * 2) EXPO_PUBLIC_NGROK_URL (sin path) -> se le agrega /condos/api
+ * 2) (eliminado en S2-12: EXPO_PUBLIC_NGROK_URL)
  * 3) Web: http(s)://{window.location.hostname}:8088/condos/api
  * 4) Expo Go (LAN): http://{LAN_IP}:8088/condos/api  (IP del Metro host)
  * 5) Fallback: http://localhost:8088/condos/api
@@ -21,9 +21,7 @@ function resolveBase(): string {
     process.env.EXPO_PUBLIC_API?.trim();
   if (envFull) return envFull.replace(/\/+$/, "");
 
-  // 2) URL de ngrok sin path (opcional; ya casi no lo usas)
-  const ngrok = process.env.EXPO_PUBLIC_NGROK_URL?.trim();
-  if (ngrok) return `${ngrok.replace(/\/+$/, "")}/condos/api`;
+  // 2) (S2-12) Se eliminó EXPO_PUBLIC_NGROK_URL: el build de prod solo recibe EXPO_PUBLIC_API_BASE.
 
   // 3) Web: usa el hostname actual pero puerto 8088
   if (Platform.OS === "web" && typeof window !== "undefined") {
