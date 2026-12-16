@@ -138,7 +138,9 @@ export default function Login() {
       const status = e?.status;
       if (status === 401) setMsg("Credenciales inválidas.");
       else if (status === 403) setMsg("Sin permisos.");
-      else setMsg(e?.message ?? "Error al iniciar sesión.");
+      // S3-12 (SEC-12): límite de intentos de Traefik; nunca mostramos e.message del backend.
+      else if (status === 429) setMsg("Demasiados intentos. Espera un minuto e intenta de nuevo.");
+      else setMsg("No pudimos conectar. Intenta de nuevo en un momento.");
     } finally {
       setBusy(false);
     }
