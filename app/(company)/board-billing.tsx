@@ -613,6 +613,11 @@ export default function BoardBillingScreen() {
                 onChangeText={setSchDueDay}
                 keyboardType="numeric"
               />
+              {/* S3-01 (D7): ayuda sobre el primer cobro automático */}
+              <Text testID="fee-schedule-d7-help" style={{ color: ui.textMuted, fontSize: 12 }}>
+                Si das de alta la cuota después del día de pago, el primer cobro automático será el mes
+                siguiente. Para cobrar este mes usa «Generar cargos».
+              </Text>
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <PillButton label="Guardar" onPress={createSchedule} />
                 <PillButton
