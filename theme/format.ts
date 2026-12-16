@@ -134,3 +134,17 @@ export function initials(name?: string | null): string {
   if (!parts.length) return "U";
   return ((parts[0][0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] ?? "" : "")).toUpperCase();
 }
+
+/** "hace 2 horas" / "hace 3 días" / fecha si pasó más de una semana. */
+export function timeAgo(s: DateInput, now: Date = new Date()): string {
+  const d = parseDateOnly(s);
+  if (!d) return "";
+  const mins = Math.floor((now.getTime() - d.getTime()) / 60_000);
+  if (mins < 1) return "hace un momento";
+  if (mins < 60) return `hace ${mins} ${mins === 1 ? "minuto" : "minutos"}`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `hace ${hours} ${hours === 1 ? "hora" : "horas"}`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `hace ${days} ${days === 1 ? "día" : "días"}`;
+  return formatDate(d);
+}

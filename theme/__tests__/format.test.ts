@@ -4,7 +4,7 @@
  */
 import {
   chargeStatusLabel, daysUntil, formatClabeGroups, formatDate, formatMoney, greetingName, parseDateOnly,
-  paymentMethodLabel, reconciliationLabel, relativeDue,
+  paymentMethodLabel, reconciliationLabel, relativeDue, timeAgo,
 } from "../format";
 
 describe("formatDate", () => {
@@ -76,5 +76,14 @@ describe("otros", () => {
     expect(greetingName({ name: "Ana María López" })).toBe("Ana");
     expect(greetingName({ name: null })).toBe("");
     expect(greetingName({ name: "  " })).toBe("");
+  });
+});
+
+describe("timeAgo", () => {
+  it("relativo y fecha después de una semana", () => {
+    const now = new Date("2026-12-16T00:00:00Z");
+    expect(timeAgo("2026-12-15T22:00:00Z", now)).toBe("hace 2 horas");
+    expect(timeAgo("2026-12-13T00:00:00Z", now)).toBe("hace 3 días");
+    expect(timeAgo("2026-11-01T18:00:00Z", now)).toBe("1 nov 2026");
   });
 });
