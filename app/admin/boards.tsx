@@ -1007,7 +1007,7 @@ export default function BoardsAdmin() {
                                 label="TAREAS"
                                 onPress={() =>
                                     router.push({
-                                      pathname: "../(admin)/board-tasks",
+                                      pathname: "/admin/board-tasks",
                                       params: {
                                         boardId: b.id,
                                         orgId: b.orgId,
@@ -1020,7 +1020,7 @@ export default function BoardsAdmin() {
                                 label="UNIDADES"
                                 onPress={() =>
                                     router.push({
-                                      pathname: "../(admin)/board-units",
+                                      pathname: "/admin/board-units",
                                       params: {
                                         boardId: b.id,
                                         orgId: b.orgId,
@@ -1033,7 +1033,7 @@ export default function BoardsAdmin() {
                                 label="UNIDADES"
                                 onPress={() =>
                                     router.push({
-                                      pathname: "../(admin)/board-units",
+                                      pathname: "/admin/board-units",
                                       params: {
                                         boardId: b.id,
                                         orgId: b.orgId,
@@ -1046,7 +1046,7 @@ export default function BoardsAdmin() {
                                 label="CUOTAS Y PAGOS"
                                 onPress={() =>
                                     router.push({
-                                      pathname: "../(admin)/board-billing",
+                                      pathname: "/admin/board-billing",
                                       params: {
                                         boardId: b.id,
                                         orgId: b.orgId,

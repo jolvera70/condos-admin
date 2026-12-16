@@ -1,12 +1,12 @@
 // app/(company)/_layout.tsx
-import { usePathname, useRouter } from "expo-router";
+import { usePathname } from "expo-router";
 import React from "react";
 import { NavItem, SidebarShell } from "../../components/SidebarShell";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
 
 const NAV_ITEMS: NavItem[] = [
-  { label: "Inicio", route: "/(company)", icon: "home" },
+  { label: "Inicio", route: "/(company)", icon: "home-outline" },
   { label: "Condominios", route: "/(company)/boards", icon: "business-outline" },
   { label: "Mis tareas", route: "/(ops)/tasks", icon: "checkbox-outline" },
   { label: "Operadores", route: "/(company)/users", icon: "people-outline" },
@@ -14,7 +14,6 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export default function CompanyLayout() {
-  const router = useRouter();
   const pathname = usePathname();
   const { me, logout } = useApp();
 
@@ -30,7 +29,7 @@ export default function CompanyLayout() {
       ? "Superadmin"
       : "Operador";
 
-  const displayName = (me as any)?.name ?? (me?.email ?? "").split("@")[0] ?? "";
+  const displayName = (me as any)?.name ?? me?.email ?? "";
 
   const isActive = (route: string) => {
     const path = route.replace("/(company)", "").replace("/(ops)", "") || "/";
@@ -47,7 +46,7 @@ export default function CompanyLayout() {
       roleLabel={roleLabel}
       displayName={displayName}
       logout={logout}
-      onPressProfile={() => router.push("/(company)/users" as any)}
+      loading={!me}
     />
   );
 }

@@ -13,10 +13,11 @@ import {
 import Svg, { Path } from "react-native-svg";
 import { apiAuth, login } from "../../lib/api";
 import { AuthStorage } from "../../lib/auth";
+import { Wordmark } from "@/theme";
 import { landingRouteFor } from "../../lib/roles";
 import { useApp } from "../../lib/store";
 
-/* ============ Paleta según el diseño de Figma (TOKKO CONDO) ============ */
+/* ============ Paleta del login actual (se rediseña en S3-03) ============ */
 const ui = {
   bgOuter: "#7B70E8", // periwinkle de fondo
   circleDeco: "rgba(255,255,255,0.22)", // círculos decorativos de las esquinas
@@ -57,39 +58,6 @@ function GoogleIcon({ size = 20 }: { size?: number }) {
         d="M43.6 20.5H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.2 5.7l6.6 5.6C41.4 36 44 30.7 44 24c0-1.3-.1-2.7-.4-3.5z"
       />
     </Svg>
-  );
-}
-
-/** Badge circular del logo: "tokko" en blanco + acento amarillo, dentro de un círculo morado. */
-function TokkoBadge() {
-  return (
-    <View
-      style={{
-        width: 96,
-        height: 96,
-        borderRadius: 48,
-        backgroundColor: ui.logoCircle,
-        alignItems: "center",
-        justifyContent: "center",
-        borderWidth: 3,
-        borderColor: ui.cardBorder,
-      }}
-    >
-      <Svg width={20} height={14} viewBox="0 0 20 14" style={{ marginBottom: 2 }}>
-        <Path
-          d="M2 12 L10 2 L18 12"
-          stroke={ui.yellow}
-          strokeWidth={2.5}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-        />
-      </Svg>
-      <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 20, letterSpacing: 0.5 }}>
-        tokko
-      </Text>
-      <View style={{ width: 34, height: 2, backgroundColor: ui.yellow, marginTop: 3, borderRadius: 1 }} />
-    </View>
   );
 }
 
@@ -191,7 +159,8 @@ export default function Login() {
               : {}),
           }}
         >
-          <TokkoBadge />
+          {/* S3-02: marca "condomina" (el rediseño completo del login es S3-03). */}
+          <Wordmark />
 
           <Text
             style={{

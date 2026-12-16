@@ -1,4 +1,4 @@
-// app/(admin)/board-billing.tsx
+// app/admin/board-billing.tsx
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
