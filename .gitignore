@@ -51,3 +51,8 @@ env.prod
 .env
 .env.*
 !.env.example
+
+# QA E2E (Playwright)
+e2e-results/
+e2e-report/
+e2e/**/*-snapshots/*-linux.png.tmp

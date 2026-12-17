@@ -103,6 +103,46 @@ jobs:
           path: dist
           retention-days: 7
 
+  # S3 (QA §0): arnés E2E Playwright + axe sobre el export web con API simulada (1366 y 390 px).
+  # INFORMATIVO (continue-on-error) hasta que Diseño apruebe la línea base; después se quita continue-on-error
+  # para axe/enums/emojis/fuentes/estados D-6. Los snapshots siguen apagados (E2E_SNAPSHOTS != 1) hasta generar
+  # la línea base aquí en CI (nunca en la Mac).
+  e2e-web:
+    name: E2E web (informativo)
+    needs: [web-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-dist
+          path: dist
+      - name: Chromium de Playwright (versión del lockfile)
+        run: npx playwright install --with-deps chromium
+      - name: Chequeos estáticos de las pantallas migradas
+        run: bash e2e/static-checks.sh
+      - name: Playwright
+        env:
+          CI: "1"
+        run: npx playwright test -c e2e
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-report
+          path: |
+            e2e-report
+            e2e-results
+          retention-days: 14
+
   secrets-scan:
     name: Gitleaks
     runs-on: ubuntu-latest
