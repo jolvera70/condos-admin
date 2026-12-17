@@ -12,6 +12,7 @@
  */
 import { Ionicons } from "@expo/vector-icons";
 import { Slot } from "expo-router";
+import Head from "expo-router/head";
 import React, { useState } from "react";
 import { Modal, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { initials } from "../format";
@@ -152,12 +153,15 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
   );
 
   const webFull: any = Platform.OS === "web" ? { height: "100vh" } : {};
+  // QA-S3-H1: título del documento con la sección actual.
+  const pageTitle = <Head><title>{current ? `${current.label} · condomina` : "condomina"}</title></Head>;
 
   if (isMobile) {
     const tabActive = (r: string) => isActive(r);
     const moreActive = !!bottomTabs && !bottomTabs.some((t) => tabActive(t.route));
     return (
       <View style={[{ flex: 1, backgroundColor: color.bg.page }, webFull]}>
+        {pageTitle}
         <View style={{ height: 56, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: color.bg.surface, borderBottomWidth: 1, borderBottomColor: color.border.subtle, paddingHorizontal: space[2] }}>
           <IconButton testID="topbar-menu" icon="menu" accessibilityLabel="Abrir menú" onPress={() => setDrawerOpen(true)} bordered={false} />
           <Text numberOfLines={1} accessibilityRole="header" style={[type.h3, { color: color.text.primary, flex: 1, textAlign: "center" }]}>{current?.label ?? "condomina"}</Text>
@@ -221,6 +225,7 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
 
   return (
     <View style={[{ flex: 1, flexDirection: "row", backgroundColor: color.bg.page }, webFull]}>
+      {pageTitle}
       <View testID="app-sidebar" accessibilityRole={"navigation" as any}
         style={[{ width: layout.sidebarWidth, backgroundColor: color.bg.surface, borderRightWidth: 1, borderRightColor: color.border.subtle, paddingTop: space[6], paddingHorizontal: space[3], paddingBottom: space[4] },
           Platform.OS === "web" ? ({ height: "100vh", position: "sticky", top: 0 } as any) : { flex: 0 }]}>

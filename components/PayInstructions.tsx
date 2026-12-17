@@ -12,14 +12,14 @@ function CopyButton({ a11y, onPress, testID, decorative }: { a11y: string; onPre
     // Vista previa: botón decorativo, fuera del árbol de accesibilidad y no enfocable.
     return (
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-        style={{ minHeight: layout.controlHeightSm, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: color.action.secondaryBorder, justifyContent: "center", backgroundColor: color.bg.surface }}>
+        style={{ minHeight: layout.controlHeight, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: color.action.secondaryBorder, justifyContent: "center", backgroundColor: color.bg.surface }}>
         <Text style={[type.label, { color: color.action.primary }]}>Copiar</Text>
       </View>
     );
   }
   return (
     <Pressable testID={testID} onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y} hitSlop={4}
-      style={(s: any) => [{ minHeight: layout.controlHeightSm, minWidth: layout.minTouch, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: color.action.secondaryBorder, justifyContent: "center", alignItems: "center", backgroundColor: s.hovered ? color.action.subtleBg : color.bg.surface }, webFocus(!!s.focused)]}>
+      style={(s: any) => [{ minHeight: layout.controlHeight, minWidth: layout.minTouch, paddingHorizontal: space[3], borderRadius: radius.md, borderWidth: 1, borderColor: color.action.secondaryBorder, justifyContent: "center", alignItems: "center", backgroundColor: s.hovered ? color.action.subtleBg : color.bg.surface }, webFocus(!!s.focused)]}>
       <Text style={[type.label, { color: color.action.primary }]}>Copiar</Text>
     </Pressable>
   );

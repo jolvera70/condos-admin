@@ -199,13 +199,13 @@ export default function CondominoInicio() {
               <Button label="Ver estado de cuenta" variant="ghost" onPress={() => router.push("/(condomino)/mis-pagos" as any)} fullWidth={isMobile} />
             </View>
           </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], borderTopWidth: 1, borderTopColor: color.border.subtle, paddingTop: space[3] }}>
+          <View style={{ flexDirection: "row", gap: isMobile ? space[3] : space[4], borderTopWidth: 1, borderTopColor: color.border.subtle, paddingTop: space[3] }}>
             {[
               { label: "Vencido", value: overdue, id: "balance-breakdown-overdue", danger: overdue > 0 },
               { label: "Por vencer", value: toNumber(s?.upcoming), id: "balance-breakdown-upcoming", danger: false },
               { label: "Saldo a favor", value: credit, id: "balance-breakdown-credit", danger: false },
             ].map((k) => (
-              <View key={k.id} style={{ flex: 1, minWidth: 96 }}>
+              <View key={k.id} style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[type.caption, { color: color.text.muted }]}>{k.label}</Text>
                 <Text testID={k.id} style={[type.amount, { color: k.danger ? color.feedback.error.fg : color.text.primary }]}>{formatMoney(k.value)}</Text>
               </View>

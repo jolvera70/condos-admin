@@ -36,6 +36,8 @@ export default function CompanyLayout() {
     if (path === "/") {
       return pathname === "/(company)" || pathname === "/" || pathname === "";
     }
+    // S3-17: las pantallas de un condominio (board-*, datos de pago) cuelgan de "Condominios".
+    if (path === "/boards" && /^\/board-/.test(pathname)) return true;
     return pathname === path || pathname.startsWith(`${path}/`);
   };
 

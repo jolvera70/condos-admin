@@ -5,6 +5,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Text, useWindowDimensions, View } from "react-native";
+import Head from "expo-router/head";
 import { BASE, apiAuth } from "../../lib/api";
 import { pickSelectedUnit, useMyUnits, useSelectedUnitStore } from "../../lib/condomino";
 import { useApp } from "../../lib/store";
@@ -155,6 +156,8 @@ export default function EstadoDeCuenta() {
   const overdueCount = s?.overdueCount ?? 0;
 
   const header = (
+    <>
+    <Head><title>Estado de cuenta · condomina</title></Head>
     <PageHeader
       title="Estado de cuenta"
       subtitle={unit ? unit.identifier : undefined}
@@ -163,6 +166,7 @@ export default function EstadoDeCuenta() {
           onPress={downloadCsv} loading={downloading} loadingLabel="Descargando…" />
       ) : undefined}
     />
+    </>
   );
 
   if (unitsLoading || (loading && !error && !!unit)) {
@@ -230,13 +234,13 @@ export default function EstadoDeCuenta() {
         ) : balance === 0 ? (
           <Badge tone="success" icon="checkmark-circle" label="Estás al día" />
         ) : null}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], borderTopWidth: 1, borderTopColor: color.border.subtle, paddingTop: space[3], marginTop: space[1] }}>
+        <View style={{ flexDirection: "row", gap: isMobile ? space[3] : space[4], borderTopWidth: 1, borderTopColor: color.border.subtle, paddingTop: space[3], marginTop: space[1] }}>
           {[
             { label: "Cargado", value: s?.totalCharged, id: "statement-charged" },
             { label: "Pagado", value: s?.totalPaid, id: "statement-paid" },
             { label: "Saldo a favor", value: s?.creditBalance, id: "statement-credit" },
           ].map((k) => (
-            <View key={k.id} style={{ flex: 1, minWidth: 96 }}>
+            <View key={k.id} style={{ flex: 1, minWidth: 0 }}>
               <Text style={[type.caption, { color: color.text.muted }]}>{k.label}</Text>
               <Text testID={k.id} style={[type.amount, { color: color.text.primary }]}>{formatMoney(k.value)}</Text>
             </View>
@@ -274,7 +278,7 @@ export default function EstadoDeCuenta() {
                   subtitle={chargeSubtitle(c, now)}
                   footer={partial ? <View style={{ marginTop: space[1] }}><ProgressBar value={pct} label={`Pagado ${Math.round(pct)} %`} /></View> : undefined}
                   trailing={<MoneyText amount={c.amount} strike={cancelled} tone={cancelled ? "muted" : "default"} />}
-                  trailingSub={<ChargeStatusBadge status={c.status} />}
+                  trailingSub={<ChargeStatusBadge status={isOverdue(c, now) ? "OVERDUE" : c.status} />}
                 />
               );
             })

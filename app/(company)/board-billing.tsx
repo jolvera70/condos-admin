@@ -418,21 +418,22 @@ export default function BoardBillingScreen() {
           const amount = parseFloat(
             String(row.Monto ?? row.monto ?? row.amount ?? row.Amount ?? "").replace(/,/g, "")
           );
-          const methodRaw = String(row.Metodo ?? row.metodo ?? row.method ?? "TRANSFER")
+          // S3-17: acepta el método en español (sin acentos ni mayúsculas) o el valor del backend.
+          const methodRaw = String(row["Método"] ?? row.Metodo ?? row.metodo ?? row["método"] ?? row.method ?? "TRANSFER")
             .trim()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
             .toUpperCase();
-          const method: PaymentMethod = (["TRANSFER", "CARD", "CASH", "OTHER"] as string[]).includes(
-            methodRaw
-          )
-            ? (methodRaw as PaymentMethod)
-            : "TRANSFER";
+          const SPANISH: Record<string, PaymentMethod> = { TRANSFERENCIA: "TRANSFER", TARJETA: "CARD", EFECTIVO: "CASH", OTRO: "OTHER" };
+          const method: PaymentMethod = SPANISH[methodRaw]
+            ?? ((["TRANSFER", "CARD", "CASH", "OTHER"] as string[]).includes(methodRaw) ? (methodRaw as PaymentMethod) : "TRANSFER");
           return { unitIdentifier, amount, method };
         })
         .filter((r) => r.unitIdentifier && !isNaN(r.amount) && r.amount > 0);
 
       if (parsed.length === 0) {
         setMsg(
-          "No se encontraron filas válidas. Usa columnas 'Unidad' y 'Monto' (y opcionalmente 'Metodo')."
+          "No se encontraron filas válidas. Usa columnas 'Unidad' y 'Monto' (y opcionalmente 'Método')."
         );
         return;
       }
@@ -654,8 +655,8 @@ export default function BoardBillingScreen() {
         {canManage && (
           <SectionCard title="Importar pagos en lote (Excel/CSV)">
             <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-              El archivo debe tener columnas "Unidad" y "Monto" (opcional "Metodo": TRANSFER,
-              CARD, CASH u OTHER). Cada fila cubre automáticamente los cargos pendientes más
+              El archivo debe tener columnas "Unidad" y "Monto" (opcional "Método": Transferencia,
+              Tarjeta, Efectivo u Otro). Cada fila cubre automáticamente los cargos pendientes más
               antiguos de esa unidad hasta llegar al monto indicado.
             </Text>
             {!showImport ? (

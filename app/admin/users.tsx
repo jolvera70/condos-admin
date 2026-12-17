@@ -1,4 +1,5 @@
 // app/(app)/users.tsx
+import { passwordProblem } from "../../lib/passwordPolicy";
 import { Picker } from "@react-native-picker/picker";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -290,6 +291,10 @@ export default function Users() {
   /* ------------------------ acciones ------------------------ */
   const createUser = async () => {
     try {
+      if (newUser.password.trim()) {
+        const problem = passwordProblem(newUser.password, newUser.email); // S3-17 (D9)
+        if (problem) throw new Error(problem);
+      }
       const body = {
         fullName: newUser.fullName.trim(),
         email: newUser.email.trim().toLowerCase(),
@@ -337,6 +342,8 @@ export default function Users() {
       const newFullName = editForm.fullName.trim();
       const newEmail = editForm.email.trim().toLowerCase();
       const newPassword = editForm.password?.trim();
+      // S3-17 (D9): validar ANTES de tocar el perfil, para no dejar cambios a medias.
+      if (newPassword) { const pp = passwordProblem(newPassword, newEmail); if (pp) throw new Error(pp); }
 
       // 1) Actualizar perfil en user-api (nombre + email)
       await apiAuth(`/user/users/${editingId}`, "PUT", {
@@ -354,7 +361,9 @@ export default function Users() {
       }
 
       // 3) Si vino password nuevo, actualizar en auth-api
-      if (newPassword && newPassword.length >= 3) {
+      if (newPassword) {
+        const problem = passwordProblem(newPassword, newEmail); // S3-17 (D9)
+        if (problem) throw new Error(problem);
         await apiAuth(
           `/auth/users/${editingId}/password`,
           "PATCH",

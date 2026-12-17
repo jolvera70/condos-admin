@@ -4,6 +4,7 @@
 // e.message del backend, y el mismo texto para usuario inexistente y contraseña incorrecta.
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import Head from "expo-router/head";
 import React, { useCallback, useState } from "react";
 import { Keyboard, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { apiAuth, login } from "../../lib/api";
@@ -26,7 +27,7 @@ function errorFor(status?: number): LoginError {
     return { tone: "error", title: "No pudimos iniciar sesión.", message: "El correo o la contraseña no coinciden. Revísalos e inténtalo de nuevo." };
   }
   // S3-12 (SEC-12): límite de intentos de Traefik.
-  if (status === 429) return { tone: "warning", message: "Demasiados intentos. Espera un minuto e intenta de nuevo." };
+  if (status === 429) return { tone: "warning", message: "Demasiados intentos. Espera un minuto e inténtalo de nuevo." };
   return { tone: "error", title: "No pudimos conectar.", message: "Intenta de nuevo en un momento." };
 }
 
@@ -134,9 +135,12 @@ export default function Login() {
     </View>
   );
 
+  const head = <Head><title>Iniciar sesión · condomina</title></Head>;
+
   if (isMobile) {
     return (
       <View style={{ flex: 1, backgroundColor: color.bg.page }}>
+        {head}
         <View style={{ height: 72, backgroundColor: color.bg.brand, justifyContent: "center", paddingHorizontal: space[6] }}>
           <Wordmark inverse />
         </View>
@@ -147,6 +151,7 @@ export default function Login() {
 
   return (
     <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg.page }}>
+      {head}
       <View style={{ width: "51%", backgroundColor: color.bg.brand, paddingVertical: space[12], paddingHorizontal: 56, justifyContent: "space-between", overflow: "hidden" }}>
         {/* Motivo decorativo de arcos (oculto a lectores de pantalla) */}
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden

@@ -7,6 +7,7 @@ import { ToastProvider } from "@/theme";
 import { FONT_LOAD_TIMEOUT_MS, interFonts } from "@/theme/fonts";
 import { useFonts } from "expo-font";
 import { Slot, useRouter, useSegments } from "expo-router";
+import Head from "expo-router/head";
 import { useEffect, useState } from "react";
 
 export default function RootLayout() {
@@ -49,9 +50,15 @@ export default function RootLayout() {
   }, [boot, token, me, segments, router]);
 
   const fontsReady = fontsLoaded || !!fontError || fontTimeout;
-  return boot && fontsReady ? (
-    <ToastProvider>
-      <Slot />
-    </ToastProvider>
-  ) : null;
+  return (
+    <>
+      {/* QA-S3-H1: <title> por defecto (también en el HTML estático); cada pantalla lo afina con su propio Head. */}
+      <Head><title>condomina</title></Head>
+      {boot && fontsReady ? (
+        <ToastProvider>
+          <Slot />
+        </ToastProvider>
+      ) : null}
+    </>
+  );
 }

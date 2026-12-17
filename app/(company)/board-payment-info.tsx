@@ -2,6 +2,7 @@
 // S3-04 (D8): datos de pago del condominio. ADMINISTRADOR y SUPERADMIN capturan o cambian; SUPERVISOR solo lee.
 // El backend valida y autoriza (manda); aquí se valida igual con lib/clabe.ts para orientar en línea.
 import { useLocalSearchParams, useRouter } from "expo-router";
+import Head from "expo-router/head";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { PayInstructions } from "../../components/PayInstructions";
@@ -248,6 +249,7 @@ export default function BoardPaymentInfoScreen() {
 
   return (
     <Screen>
+      <Head><title>{`Datos de pago · ${name} · condomina`}</title></Head>
       <PageHeader breadcrumb={crumbs} title="Datos de pago" subtitle="La cuenta a la que tus condóminos transfieren sus cuotas." />
       {loading ? (
         <View style={{ flexDirection: isMobile ? "column" : "row", gap: space[6] }}>

@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
 import { Platform, Pressable, Text, TextInput, TextInputProps, View } from "react-native";
 import { color, layout, radius, space, type } from "../tokens";
+import { webFocus } from "./Button";
 
 export type TextFieldProps = Omit<TextInputProps, "style"> & {
   label: string;
@@ -70,10 +71,12 @@ export function TextField({
         />
         {kind === "password" && (
           <Pressable
+            testID={input.testID ? `${input.testID}-toggle` : undefined}
             onPress={() => setReveal((r) => !r)}
             accessibilityRole="button"
             accessibilityLabel={reveal ? "Ocultar contraseña" : "Mostrar contraseña"}
-            hitSlop={10}
+            // S3-17: objetivo real de 44×44 (hitSlop no aplica en web); márgenes negativos para no agrandar el campo.
+            style={(s: any) => [{ width: layout.minTouch, height: layout.minTouch, marginRight: -space[3], marginVertical: -2, alignItems: "center", justifyContent: "center", borderRadius: radius.md }, webFocus(!!s.focused)]}
           >
             <Ionicons name={reveal ? "eye-off-outline" : "eye-outline"} size={20} color={color.text.muted} />
           </Pressable>
