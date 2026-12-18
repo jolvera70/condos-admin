@@ -12,3 +12,15 @@ app/(company)/board-billing.tsx
 app/(company)/index.tsx
 app/(operator)/index.tsx
 theme/components/DataTable.tsx
+# S7-02 / S7-03: flujo de tareas (administrador/supervisor y operativo) y sus componentes
+app/(company)/board-tasks.tsx
+app/(ops)/tasks.tsx
+app/(ops)/_layout.tsx
+components/tasks/TaskBits.tsx
+components/tasks/Evidence.tsx
+components/tasks/Activity.tsx
+components/tasks/TaskFormDialog.tsx
+components/tasks/TaskDetail.tsx
+components/tasks/api.ts
+components/tasks/logic.ts
+theme/components/Form.tsx
