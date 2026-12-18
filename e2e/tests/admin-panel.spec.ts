@@ -134,3 +134,20 @@ test("S5-02: inicio del operativo con el tema (sin emojis, sin enums, axe AA)", 
   await expect(page.getByTestId("operator-kpi-collection")).toContainText("80 %");
   await assertDodVisual(page);
 });
+
+test("S6-01 (ARQ-39): el SUPERVISOR solo ve en la tabla los condominios que tiene asignados", async ({ page }) => {
+  await fixClock(page);
+  await login(page, "SUPERVISOR");
+  await mockApi(page, panelApi({
+    "/auth/me": { body: d.me("SUPERVISOR") },
+    "/board/boards": { body: { content: [{ ...d.boards[0], supervisorUserId: "u-supervisor" }, { ...d.boards[1], supervisorUserId: "u-otro" }] } },
+    // El backend ya limita el resumen a sus boards (S6-01); el front no muestra filas ajenas aunque llegaran.
+    "/billing/stats/summary": { body: d.billingSummary({ byBoard: [d.billingSummary().byBoard[0]] }) },
+  }));
+  await page.goto("/");
+  await expect(page.getByTestId("company-home")).toBeVisible();
+  const table = page.getByTestId("boards-table");
+  await expect(table).toContainText("Torres del Sol");
+  await expect(table).not.toContainText("Arboledas");
+  await assertDodVisual(page);
+});
