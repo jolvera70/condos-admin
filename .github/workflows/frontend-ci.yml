@@ -74,6 +74,23 @@ jobs:
             echo "::warning::${count} errores TS (< ${baseline}): baja .tsc-baseline a ${count}"
           fi
 
+  unit-tests:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # Diseño técnico S3 (A4): jest-expo sobre módulos puros (theme/format, lib/clabe, lib/passwordPolicy),
+      # en 3 zonas horarias (UTC, CDMX y Tokio).
+      - run: npm test
+
   web-build:
     name: Expo export (web)
     runs-on: ubuntu-latest
@@ -189,7 +206,7 @@ jobs:
   publish-main:
     name: Publicar condos-web (main)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [typecheck, web-build, secrets-scan]
+    needs: [typecheck, unit-tests, web-build, secrets-scan]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -223,7 +240,7 @@ jobs:
   promote-tag:
     name: Promover sha-<7> a ${{ github.ref_name }}
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [typecheck, web-build, secrets-scan]
+    needs: [typecheck, unit-tests, web-build, secrets-scan]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
