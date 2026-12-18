@@ -24,12 +24,16 @@ export type ChargeDto = {
 
 export type PaymentDto = {
   id: string;
+  unitId?: string;
   amount: Money;
   method?: PaymentMethodApi | null;
   reconciliationStatus?: ReconciliationStatusApi | null;
   reportedAt?: string | null;
   createdAt?: string | null;
   chargeIds?: string[] | null;
+  receiptFileId?: string | null;
+  /** S5-01: motivo del rechazo (texto plano, lo ve el condómino). */
+  rejectionReason?: string | null;
 };
 
 export type NextDue = { chargeId: string; concept: string; dueDate: string; remaining: Money };

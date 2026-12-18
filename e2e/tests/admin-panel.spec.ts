@@ -29,7 +29,7 @@ test("S5-02 (visual 1): KPIs en una fila a 1366 px y en dos a 1024 px; morosidad
   const ids = ["kpi-collected", "kpi-outstanding", "kpi-delinquency", "kpi-pending-reconciliation"];
   await expect(page.getByTestId("kpi-collected")).toContainText("$86,400");
   await expect(page.getByTestId("boards-table")).toBeVisible(); // layout estable (sin skeletons)
-  const ys = async () => Promise.all(ids.map(async (id) => Math.round((await page.getByTestId(id).boundingBox())!.y)));
+  const ys = async () => Promise.all(ids.map(async (id, i) => Math.round((await page.getByTestId(id).boundingBox())?.y ?? -1000 * (i + 1))));
   await expect.poll(async () => { const r = await ys(); return Math.max(...r) - Math.min(...r); }, { message: "misma fila a 1366" })
     .toBeLessThanOrEqual(1);
 
@@ -73,6 +73,18 @@ test("S5-02 (visual 3 y 5): tabla de condominios sin encabezados en mayúsculas,
   }
   await expect(page.getByTestId("today-pending")).toContainText("Pagos por conciliar");
   await assertDodVisual(page);
+});
+
+test("S5-03 (visual 2): 'Pagos por conciliar' lleva a la cobranza del condominio con pagos por revisar", async ({ page }) => {
+  await openPanel(page, {
+    "GET /billing/boards/*/schedules": { body: [] },
+    "GET /board/boards/*/units": { body: d.units },
+    "GET /billing/charges": { body: { content: [], totalElements: 0 } },
+    "GET /billing/payments": { body: { content: [], totalElements: 0 } },
+  });
+  await page.getByTestId("kpi-pending-reconciliation").click();
+  await expect(page).toHaveURL(new RegExp(`board-billing.*boardId=${d.BOARD}.*tab=reconciliation`));
+  await expect(page.getByTestId("billing-tab-reconciliation")).toHaveAttribute("aria-selected", "true");
 });
 
 test("S5-02 (D-6): sin pendientes → 'Todo al día'; sin condominios → EmptyState; error del resumen → ErrorState y el resto se ve", async ({ page }) => {

@@ -22,6 +22,8 @@ import { useApp } from "../../lib/store";
 const condosLogo = require("../../assets/images/iconCondos.png");
 
 import * as XLSX from "xlsx";
+// S5-01: el backend exige motivo al rechazar; esta pantalla (SUPERADMIN, aún sin migrar) lo pide en un Dialog.
+import { Dialog, TextField } from "@/theme";
 
 /* ========= Tema (igual que board-units.tsx) ========= */
 const ui = {
@@ -357,14 +359,15 @@ export default function BoardBillingAdminScreen() {
     setSelectedPaymentIds(pendingIds);
   };
 
-  const bulkReconcilePayments = async (approve: boolean) => {
+  const bulkReconcilePayments = async (approve: boolean, reason?: string) => {
     if (selectedPaymentIds.length === 0) return;
+    if (!approve && reason === undefined) { setRejectTarget("bulk"); setRejectReason(""); return; }
     setBulkReconciling(true);
     try {
       const results = await apiAuth(
         `/billing/payments/reconcile-bulk?orgId=${orgId}`,
         "POST",
-        { paymentIds: selectedPaymentIds, approve }
+        { paymentIds: selectedPaymentIds, approve, ...(approve ? {} : { reason }) }
       );
       const okCount = Array.isArray(results) ? results.filter((r: any) => r.status === "OK").length : 0;
       const errCount = Array.isArray(results) ? results.filter((r: any) => r.status === "ERROR").length : 0;
@@ -503,9 +506,21 @@ export default function BoardBillingAdminScreen() {
     }
   };
 
-  const reconcile = async (paymentId: string, approve: boolean) => {
+  /* S5-01: motivo de rechazo obligatorio (3–300, sin enlaces; lo valida el backend). */
+  const [rejectTarget, setRejectTarget] = useState<string | null>(null); // paymentId o "bulk"
+  const [rejectReason, setRejectReason] = useState("");
+  const submitReject = async () => {
+    const target = rejectTarget;
+    const reason = rejectReason.trim();
+    setRejectTarget(null);
+    if (target === "bulk") await bulkReconcilePayments(false, reason);
+    else if (target) await reconcile(target, false, reason);
+  };
+
+  const reconcile = async (paymentId: string, approve: boolean, reason?: string) => {
+    if (!approve && reason === undefined) { setRejectTarget(paymentId); setRejectReason(""); return; }
     try {
-      await apiAuth(`/billing/payments/${paymentId}/reconcile`, "POST", { approve });
+      await apiAuth(`/billing/payments/${paymentId}/reconcile`, "POST", approve ? { approve } : { approve, reason });
       setMsg(approve ? "Pago conciliado ✅" : "Pago rechazado ❌");
       if (selectedUnitId) await loadStatement(selectedUnitId);
     } catch (e: any) {
@@ -1076,6 +1091,12 @@ export default function BoardBillingAdminScreen() {
           )}
         </SectionCard>
       </ScrollView>
+      <Dialog visible={!!rejectTarget} destructive title="¿Rechazar este pago?" onClose={() => setRejectTarget(null)}
+        secondary={{ label: "Cancelar", onPress: () => setRejectTarget(null) }}
+        primary={{ label: "Rechazar pago", onPress: submitReject, disabled: rejectReason.trim().length < 3 }}>
+        <TextField label="Motivo (lo verá el condómino)" kind="multiline" multiline required maxLength={300}
+          value={rejectReason} onChangeText={setRejectReason} helperText="Entre 3 y 300 caracteres, sin enlaces." />
+      </Dialog>
     </SafeAreaView>
   );
 }
