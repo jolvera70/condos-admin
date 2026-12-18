@@ -1,58 +1,40 @@
 // app/(operator)/index.tsx
+// S5-02 (ARQ-29): inicio del operativo migrado a @/theme (sin colores literales, sin emojis, contraste AA).
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import Head from "expo-router/head";
 import React, { useCallback, useEffect, useState } from "react";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import {
-  ActivityIndicator,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
+  Button, Card, EmptyState, IconButton, KpiCard, LoadingState, Menu, PageHeader, Screen,
+  color, layout, radius, space, timeAgo, type, webFocus,
+} from "@/theme";
 import { apiAuth } from "../../lib/api";
+import { currentPeriod } from "../../lib/billingStats";
 import { useApp } from "../../lib/store";
-
-const ui = {
-  bg: "#FBF1E1",
-  surface: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  warnBg: "#FFF7E0",
-  warnText: "#8A6D1F",
-};
 
 type Board = { id: string; name: string };
 type Task = { id: string; boardId: string; title: string; status: string; createdAt?: string };
 
-function currentPeriod() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function hoursAgo(iso?: string) {
-  if (!iso) return "";
-  const ms = Date.now() - new Date(iso).getTime();
-  const h = Math.max(0, Math.round(ms / (3600 * 1000)));
-  if (h < 1) return "hace unos minutos";
-  if (h < 24) return `hace ${h}h`;
-  return `hace ${Math.round(h / 24)}d`;
-}
-
-const ISSUE_ICONS = ["💧", "💡", "🔒", "🌳", "🛠️"];
+const ISSUE_ICONS: (keyof typeof Ionicons.glyphMap)[] = ["water-outline", "bulb-outline", "lock-closed-outline", "leaf-outline", "construct-outline"];
 function issueIcon(seed: string) {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) hash = seed.charCodeAt(i) + ((hash << 5) - hash);
   return ISSUE_ICONS[Math.abs(hash) % ISSUE_ICONS.length];
 }
 
+/** Las métricas del inicio son complementarias: si una falla, se registra y esa tarjeta queda en "—". */
+function soft<T>(label: string, p: Promise<T>): Promise<T | null> {
+  return p.catch((e: any) => {
+    console.warn(`[OperatorDashboard] falló ${label}`, e?.status ?? "", e?.message ?? e);
+    return null;
+  });
+}
+
 export default function OperatorDashboard() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const isMobile = width < layout.breakpointMobile;
   const { me } = useApp();
   const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
   const shortName = me?.email ? me.email.split("@")[0] : "";
@@ -77,6 +59,8 @@ export default function OperatorDashboard() {
         const arr: Board[] = list.map((b: any) => ({ id: String(b.id), name: String(b.name ?? b.id) }));
         setBoards(arr);
         if (arr.length && !boardId) setBoardId(arr[0].id);
+      } catch (e: any) {
+        console.warn("[OperatorDashboard] falló board/boards", e?.status ?? "", e?.message ?? e);
       } finally {
         setLoadingBoards(false);
       }
@@ -89,25 +73,25 @@ export default function OperatorDashboard() {
     setLoadingDetail(true);
     try {
       const [tasksRaw, pendingRaw, overdueRaw, collRaw] = await Promise.all([
-        apiAuth(
+        soft("board/tasks", apiAuth(
           `/board/tasks?orgId=${encodeURIComponent(orgId)}&assigneeId=me&status=OPEN&size=200`,
           "GET"
-        ).catch(() => null),
-        apiAuth(
+        )),
+        soft("billing/charges PENDING", apiAuth(
           `/billing/charges?orgId=${encodeURIComponent(orgId)}&boardId=${encodeURIComponent(boardId)}&status=PENDING&size=1`,
           "GET"
-        ).catch(() => null),
-        apiAuth(
+        )),
+        soft("billing/charges OVERDUE", apiAuth(
           `/billing/charges?orgId=${encodeURIComponent(orgId)}&boardId=${encodeURIComponent(boardId)}&status=OVERDUE&size=1`,
           "GET"
-        ).catch(() => null),
+        )),
         // S1-15: OPERATIVO no tiene acceso a la cobranza de toda la org
         // (collection-by-board es solo ADMIN/SUPERVISOR). Usa la vista de SU colonia,
         // autorizada en billing para staff del board (incluye OPERATIVO).
-        apiAuth(
+        soft("billing/stats/collection-by-board/mine", apiAuth(
           `/billing/stats/collection-by-board/mine?orgId=${encodeURIComponent(orgId)}&boardId=${encodeURIComponent(boardId)}&period=${currentPeriod()}`,
           "GET"
-        ).catch(() => null),
+        )),
       ]);
 
       const allTasks: Task[] = (tasksRaw?.content ?? (Array.isArray(tasksRaw) ? tasksRaw : [])).map(
@@ -140,8 +124,9 @@ export default function OperatorDashboard() {
     try {
       await apiAuth(`/board/tasks/${taskId}/status`, "PATCH", { status: "IN_PROGRESS" });
       setOpenTasks((prev) => prev.filter((t) => t.id !== taskId));
-    } catch {
-      // si falla, se refleja al recargar
+    } catch (e: any) {
+      // si falla, se registra y se refleja al recargar
+      console.warn("[OperatorDashboard] falló atender tarea", e?.status ?? "", e?.message ?? e);
       load();
     }
   };
@@ -150,341 +135,94 @@ export default function OperatorDashboard() {
   const busy = loadingBoards || loadingDetail;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: ui.bg }}
-      contentContainerStyle={{
-        padding: 20,
-        gap: 16,
-        ...(Platform.OS === "web" ? { alignItems: "center" } : {}),
-      }}
-    >
-      <View style={{ width: "100%", maxWidth: 1040, gap: 16 }}>
-        {/* Header */}
-        <View
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            flexWrap: "wrap",
-            gap: 10,
-          }}
-        >
-          <View>
-            <Text style={{ fontSize: 22, fontWeight: "800", color: ui.text }}>
-              Hola{shortName ? `, ${shortName}` : ""}
-            </Text>
-            <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-              {boards.length} condominio{boards.length === 1 ? "" : "s"} asignado
-              {boards.length === 1 ? "" : "s"}
-            </Text>
+    <Screen testID="operator-home" maxWidth={1040}>
+      <Head><title>Inicio · condomina</title></Head>
+      <PageHeader
+        title={`Hola${shortName ? `, ${shortName}` : ""}`}
+        subtitle={`${boards.length} ${boards.length === 1 ? "condominio asignado" : "condominios asignados"}`}
+        actions={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+            {boards.length > 0 && (
+              <Button testID="operator-board-picker" icon="home-outline" variant="secondary" label={selectedBoardName}
+                accessibilityLabel={`Condominio: ${selectedBoardName}${boards.length > 1 ? ". Cambiar" : ""}`}
+                onPress={() => boards.length > 1 && setBoardPickerOpen(true)} />
+            )}
+            <IconButton icon="notifications-outline" accessibilityLabel="Avisos" onPress={() => router.push("/(operator)/configuracion" as any)} />
+            <IconButton icon="ellipsis-horizontal" accessibilityLabel="Más opciones" onPress={() => router.push("/(operator)/configuracion" as any)} />
+          </View>
+        }
+      />
+
+      <Menu visible={boardPickerOpen} onClose={() => setBoardPickerOpen(false)} testID="operator-board-menu"
+        items={boards.map((b) => ({ label: b.name, icon: b.id === boardId ? "checkmark" : "business-outline", onPress: () => { setBoardId(b.id); setBoardPickerOpen(false); } }))} />
+
+      {busy ? (
+        <Card><LoadingState variant="cards" rows={3} /></Card>
+      ) : boards.length === 0 ? (
+        <Card><EmptyState icon="business-outline" title="Aún no tienes condominios asignados" description="Cuando tu empresa te asigne un condominio, aquí verás sus pendientes." /></Card>
+      ) : (
+        <View style={{ gap: space[6] }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
+            <KpiCard testID="operator-kpi-tasks" label="Incidencias sin atender" icon="chatbubble-ellipses-outline" value={String(openTasks.length)} tone={openTasks.length > 0 ? "warning" : "neutral"} />
+            <KpiCard testID="operator-kpi-charges" label="Pagos por registrar" icon="cash-outline" value={pendingChargesCount !== null ? String(pendingChargesCount) : "—"} tone={pendingChargesCount ? "warning" : "neutral"} />
+            <KpiCard testID="operator-kpi-collection" label="Cobranza del condominio" icon="trending-up-outline" value={collectionPct !== null ? `${collectionPct} %` : "—"} tone="success" />
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            {boards.length > 0 && (
-              <Pressable
-                onPress={() => boards.length > 1 && setBoardPickerOpen(true)}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  backgroundColor: ui.primary,
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
-                  borderRadius: 12,
-                }}
-              >
-                <Ionicons name="home" size={14} color="#FFFFFF" />
-                <Text style={{ color: "#FFFFFF", fontSize: 13, fontWeight: "700" }} numberOfLines={1}>
-                  {selectedBoardName}
-                </Text>
-                {boards.length > 1 && <Ionicons name="chevron-down" size={14} color="#FFFFFF" />}
-              </Pressable>
-            )}
+          <View style={{ flexDirection: isMobile ? "column" : "row", gap: space[4], alignItems: isMobile ? "stretch" : "flex-start" }}>
+            <View style={{ flex: 1, gap: space[3] }}>
+              <Text accessibilityRole="header" style={[type.h3, { color: color.text.primary }]}>Acciones rápidas</Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[3] }}>
+                <QuickAction icon="cash-outline" label="Registrar pago" highlight onPress={() => router.push("/(operator)/pagos" as any)} />
+                <QuickAction icon="chatbubble-ellipses-outline" label="Atender incidencia" onPress={() => router.push("/(ops)/tasks" as any)} />
+                <QuickAction icon="megaphone-outline" label="Publicar comunicado" onPress={() => router.push("/(operator)/comunicados" as any)} />
+                <QuickAction icon="calendar-outline" label="Ver reservas" onPress={() => router.push("/(operator)/reservas" as any)} />
+              </View>
+            </View>
 
-            <IconButton icon="notifications-outline" onPress={() => router.push("/(operator)/configuracion" as any)} />
-            <IconButton icon="ellipsis-horizontal" onPress={() => router.push("/(operator)/configuracion" as any)} />
+            <View style={{ flex: isMobile ? undefined : 1.4 }}>
+              <Card title="Incidencias sin atender" testID="operator-tasks" action={{ label: "Ver todos", onPress: () => router.push("/(ops)/tasks" as any) }}>
+                {openTasks.length === 0 ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: 56 }}>
+                    <Ionicons name="checkmark-done" size={22} color={color.feedback.success.fg} />
+                    <Text style={[type.body, { color: color.text.secondary, flexShrink: 1 }]}>No tienes incidencias sin atender en este condominio.</Text>
+                  </View>
+                ) : (
+                  <View style={{ gap: space[2] }}>
+                    {openTasks.slice(0, 4).map((t) => (
+                      <View key={t.id} style={{ flexDirection: "row", alignItems: "center", gap: space[3], borderWidth: 1, borderColor: color.border.subtle, borderRadius: radius.md, padding: space[3] }}>
+                        <View style={{ width: 36, height: 36, borderRadius: radius.md, backgroundColor: color.action.subtleBg, alignItems: "center", justifyContent: "center" }}>
+                          <Ionicons name={issueIcon(t.id)} size={18} color={color.action.subtleText} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{t.title}</Text>
+                          <Text style={[type.caption, { color: color.text.muted }]}>{`Reportado ${timeAgo(t.createdAt)}`}</Text>
+                        </View>
+                        <Button label="Atender" variant="secondary" onPress={() => atender(t.id)} />
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </Card>
+            </View>
           </View>
         </View>
-
-        {/* Selector de colonia: en Modal para que nunca quede recortado por
-            el ScrollView de la página (una View position:absolute normal sí
-            se recorta, un Modal no). */}
-        <Modal
-          visible={boardPickerOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setBoardPickerOpen(false)}
-        >
-          <Pressable
-            style={{ flex: 1 }}
-            onPress={() => setBoardPickerOpen(false)}
-          >
-            <View
-              style={{
-                position: "absolute",
-                top: 70,
-                right: 20,
-                backgroundColor: ui.surface,
-                borderWidth: 1,
-                borderColor: ui.border,
-                borderRadius: 12,
-                padding: 6,
-                minWidth: 200,
-                ...(Platform.OS === "web" ? ({ boxShadow: "0 8px 24px rgba(21,19,31,0.18)" } as any) : {}),
-              }}
-            >
-              {boards.map((b) => (
-                <Pressable
-                  key={b.id}
-                  onPress={() => {
-                    setBoardId(b.id);
-                    setBoardPickerOpen(false);
-                  }}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    borderRadius: 8,
-                    backgroundColor: b.id === boardId ? ui.primarySoft : "transparent",
-                  }}
-                >
-                  <Text style={{ color: ui.text, fontSize: 13, fontWeight: "600" }}>{b.name}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </Pressable>
-        </Modal>
-
-        {busy && (
-          <View style={{ alignItems: "center", paddingVertical: 24 }}>
-            <ActivityIndicator color={ui.primary} />
-          </View>
-        )}
-
-        {!busy && boards.length === 0 && (
-          <Card>
-            <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-              Todavía no tienes colonias asignadas en tu empresa.
-            </Text>
-          </Card>
-        )}
-
-        {!busy && boards.length > 0 && (
-          <>
-            {/* KPIs */}
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-              <Kpi title="Incidencias sin atender" value={String(openTasks.length)} tone="warn" />
-              <Kpi
-                title="Pagos por registrar"
-                value={pendingChargesCount !== null ? String(pendingChargesCount) : "—"}
-                tone="warn"
-              />
-              <Kpi
-                title="Cobranza del condominio"
-                value={collectionPct !== null ? `${collectionPct}%` : "—"}
-                tone="ok"
-              />
-            </View>
-
-            {/* Acciones rápidas + Incidencias */}
-            <View style={{ flexDirection: Platform.OS === "web" ? "row" : "column", gap: 16 }}>
-              <View style={{ flex: 1, gap: 10 }}>
-                <Text style={{ fontSize: 15, fontWeight: "800", color: ui.text }}>Acciones rápidas</Text>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                  <QuickAction
-                    icon="cash-outline"
-                    label="Registrar pago"
-                    highlight
-                    onPress={() => router.push("/(operator)/pagos" as any)}
-                  />
-                  <QuickAction
-                    icon="chatbubble-ellipses-outline"
-                    label="Atender incidencia"
-                    onPress={() => router.push("/(ops)/tasks" as any)}
-                  />
-                  <QuickAction
-                    icon="megaphone-outline"
-                    label="Publicar comunicado"
-                    onPress={() => router.push("/(operator)/comunicados" as any)}
-                  />
-                  <QuickAction
-                    icon="calendar-outline"
-                    label="Ver reservas"
-                    onPress={() => router.push("/(operator)/reservas" as any)}
-                  />
-                </View>
-              </View>
-
-              <View style={{ flex: 1.4 }}>
-                <Card>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      marginBottom: 10,
-                    }}
-                  >
-                    <Text style={{ fontWeight: "800", color: ui.text, fontSize: 14 }}>
-                      Incidencias sin atender
-                    </Text>
-                    <Pressable onPress={() => router.push("/(ops)/tasks" as any)}>
-                      <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>Ver todos</Text>
-                    </Pressable>
-                  </View>
-
-                  {openTasks.length === 0 ? (
-                    <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-                      No tienes incidencias sin atender en esta colonia. 🎉
-                    </Text>
-                  ) : (
-                    <View style={{ gap: 8 }}>
-                      {openTasks.slice(0, 4).map((t) => (
-                        <View
-                          key={t.id}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 10,
-                            borderWidth: 1,
-                            borderColor: ui.borderSoft,
-                            borderRadius: 10,
-                            padding: 10,
-                          }}
-                        >
-                          <View
-                            style={{
-                              width: 32,
-                              height: 32,
-                              borderRadius: 8,
-                              backgroundColor: ui.primarySoft,
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <Text style={{ fontSize: 15 }}>{issueIcon(t.id)}</Text>
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }} numberOfLines={1}>
-                              {t.title}
-                            </Text>
-                            <Text style={{ color: ui.textMuted, fontSize: 11 }}>
-                              Reportado {hoursAgo(t.createdAt)}
-                            </Text>
-                          </View>
-                          <Pressable
-                            onPress={() => atender(t.id)}
-                            style={{
-                              backgroundColor: ui.primarySoft,
-                              paddingHorizontal: 12,
-                              paddingVertical: 7,
-                              borderRadius: 999,
-                            }}
-                          >
-                            <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>Atender</Text>
-                          </Pressable>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </Card>
-              </View>
-            </View>
-          </>
-        )}
-      </View>
-    </ScrollView>
+      )}
+    </Screen>
   );
 }
 
-function Card({ children }: { children: React.ReactNode }) {
-  return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 16,
-        padding: 16,
-        backgroundColor: ui.surface,
-        ...(Platform.OS === "web" ? ({ boxShadow: "0 8px 24px rgba(21,19,31,0.08)" } as any) : {}),
-      }}
-    >
-      {children}
-    </View>
-  );
-}
-
-function Kpi({ title, value, tone }: { title: string; value: string; tone: "warn" | "ok" }) {
-  const color = tone === "ok" ? "#16A34A" : "#D97706";
-  return (
-    <View
-      style={{
-        flexGrow: 1,
-        minWidth: 200,
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 14,
-        padding: 14,
-        backgroundColor: ui.surface,
-      }}
-    >
-      <Text style={{ color: ui.textMuted, fontSize: 12, marginBottom: 6 }}>{title}</Text>
-      <Text style={{ color, fontSize: 24, fontWeight: "800" }}>{value}</Text>
-    </View>
-  );
-}
-
-function QuickAction({
-  icon,
-  label,
-  onPress,
-  highlight,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  onPress: () => void;
-  highlight?: boolean;
+function QuickAction({ icon, label, onPress, highlight }: {
+  icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void; highlight?: boolean;
 }) {
   return (
-    <Pressable
-      onPress={onPress}
-      style={{
-        width: 150,
-        borderRadius: 14,
-        padding: 14,
-        gap: 10,
-        backgroundColor: highlight ? "#F1E94A" : ui.surface,
-        borderWidth: highlight ? 0 : 1,
-        borderColor: ui.border,
-      }}
-    >
-      <Ionicons name={icon} size={18} color={ui.text} />
-      <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function IconButton({
-  icon,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      style={{
-        width: 38,
-        height: 38,
-        borderRadius: 19,
-        backgroundColor: ui.surface,
-        borderWidth: 1,
-        borderColor: ui.border,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <Ionicons name={icon} size={17} color={ui.text} />
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label}
+      style={(s: any) => [{
+        width: 150, minHeight: 88, borderRadius: radius.lg, padding: space[4], gap: space[2],
+        backgroundColor: highlight ? color.action.subtleBg : color.bg.surface,
+        borderWidth: 1, borderColor: highlight ? color.action.secondaryBorder : color.border.subtle,
+      }, s.hovered ? { borderColor: color.border.control } : null, webFocus(!!s.focused)]}>
+      <Ionicons name={icon} size={20} color={highlight ? color.action.subtleText : color.text.secondary} />
+      <Text style={[type.label, { color: highlight ? color.action.subtleText : color.text.primary }]}>{label}</Text>
     </Pressable>
   );
 }

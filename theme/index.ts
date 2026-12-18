@@ -5,5 +5,6 @@ export * from "./format";
 export * from "./components/Button";
 export * from "./components/TextField";
 export * from "./components/DataDisplay";
+export * from "./components/DataTable";
 export * from "./components/Feedback";
 export * from "./components/AppShell";

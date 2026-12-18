@@ -76,3 +76,22 @@ export type PaymentInfo = {
 };
 
 export type PaymentInfoInput = { bankName: string; accountHolder: string; clabe: string; instructions?: string | null };
+
+/** S5-01 (S3-08): GET /billing/stats/summary?orgId&period. */
+export type BoardSummaryDto = {
+  boardId: string;
+  units: number;
+  collectionRate: number;
+  delinquentUnits: number;
+  pendingPayments?: number;
+};
+export type BillingSummary = {
+  period: string;
+  collected: Money;
+  collectedPrevious: Money;
+  outstanding: Money;
+  unitsWithBalance: number;
+  delinquencyRate: number;
+  pendingReconciliation: { count: number; amount: Money };
+  byBoard: BoardSummaryDto[];
+};
