@@ -53,6 +53,8 @@ test("Foco visible: Tab en el login muestra anillo de foco", async ({ page }, in
   test.skip(info.project.name !== "desktop");
   await mockApi(page, {});
   await page.goto("/login");
+  // Espera a que el formulario esté hidratado: sin esto, Tab puede llegar antes y el foco queda en <body> (intermitente en frío).
+  await expect(page.getByRole("button", { name: /Mostrar contraseña/i })).toBeVisible();
   await page.keyboard.press("Tab");
   const ring = await page.evaluate(() => {
     const el = document.activeElement as HTMLElement | null;

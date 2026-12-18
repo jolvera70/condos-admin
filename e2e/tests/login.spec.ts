@@ -54,7 +54,7 @@ test("S3-12: 429 → aviso de espera", async ({ page }) => {
   await page.goto("/login");
   await fill(page);
   await page.getByTestId("login-submit").click();
-  await expect(page.getByTestId("login-error")).toContainText(/Espera un minuto|minutos/);
+  await expect(page.getByTestId("login-error")).toContainText("Demasiados intentos. Espera un minuto e inténtalo de nuevo."); // D10 literal
 });
 
 test("QA-S3-03e: doble clic + Enter → 1 sola petición; QA-S3-03g: la contraseña no queda en storage ni consola", async ({ page }) => {

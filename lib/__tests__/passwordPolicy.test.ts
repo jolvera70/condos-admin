@@ -10,4 +10,9 @@ describe("passwordProblem", () => {
     expect(passwordProblem("soyANA.LOPEZ2026", "ana.lopez@example.com")).toContain("correo");
     expect(passwordProblem("gato verde en la azotea", "ana@example.com")).toBeNull();
   });
+  it("QA ronda 2: el borde es exactamente 10 tras recortar espacios", () => {
+    expect(passwordProblem("gatoverde")).toContain("10 caracteres"); // 9
+    expect(passwordProblem("  gatoverde  ")).toContain("10 caracteres"); // 9 tras trim
+    expect(passwordProblem("gatoverdes")).toBeNull(); // 10
+  });
 });
