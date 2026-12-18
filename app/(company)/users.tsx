@@ -1,4 +1,5 @@
 // app/(company)/users.tsx
+import { passwordProblem } from "../../lib/passwordPolicy";
 import { Picker } from "@react-native-picker/picker";
 import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
@@ -575,6 +576,11 @@ export default function UsersCompany() {
 
   const createUser = async () => {
     try {
+      // S3-17 (D9): validación en el cliente; si se deja vacía, el sistema genera una segura.
+      if (newUser.password) {
+        const problem = passwordProblem(newUser.password, newUser.email);
+        if (problem) throw new Error(problem);
+      }
       const body = {
         fullName: newUser.fullName,
         email: newUser.email.trim().toLowerCase(),
@@ -633,6 +639,8 @@ export default function UsersCompany() {
       const newFullName = editForm.fullName.trim();
       const newEmail = editForm.email.trim().toLowerCase();
       const newPassword = editForm.password?.trim();
+      // S3-17 (D9): validar ANTES de tocar el perfil, para no dejar cambios a medias.
+      if (newPassword) { const pp = passwordProblem(newPassword, newEmail || oldEmail); if (pp) throw new Error(pp); }
 
       // 1) Actualizar perfil en user-api
       await apiAuth(`/user/users/${editingId}`, "PUT", {
@@ -647,8 +655,12 @@ export default function UsersCompany() {
         });
       }
 
-      // 3) Password en auth-api si viene nuevo
-      if (newPassword && newPassword.length >= 3) {
+      // 3) Password en auth-api si viene nuevo (S3-17: política D9 antes de enviar)
+      if (newPassword) {
+        const problem = passwordProblem(newPassword, newEmail || oldEmail);
+        if (problem) throw new Error(problem);
+      }
+      if (newPassword) {
         await apiAuth(`/auth/users/${editingId}/password`, "PATCH", {
           newPassword,
         });

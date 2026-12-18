@@ -1,4 +1,5 @@
 // app/(company)/board-units.tsx
+import { passwordProblem } from "../../lib/passwordPolicy";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -204,6 +205,10 @@ export default function BoardUnitsScreen() {
   // Crea (o falla si ya existe) la cuenta del condómino en user-api con rol
   // CONDOMINO, y devuelve su id para enlazarlo como residentUserId de la unidad.
   const provisionCondominoAccount = async (email: string, fullName: string, password: string) => {
+    if (password) {
+      const problem = passwordProblem(password, email); // S3-17 (D9)
+      if (problem) throw new Error(problem);
+    }
     const created = await apiAuth("/user/users", "POST", {
       fullName: fullName || undefined,
       email,

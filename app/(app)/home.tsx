@@ -187,19 +187,19 @@ export default function Home() {
                     label: "Empresas",
                     description: "Alta y mantenimiento de tenants.",
                     icon: "🏢",
-                    onPress: () => router.push("/(admin)/tenants"),
+                    onPress: () => router.push("/admin/tenants"),
                   },
                   {
                     label: "Usuarios",
                     description: "Usuarios globales y permisos.",
                     icon: "👥",
-                    onPress: () => router.push("/(admin)/users"),
+                    onPress: () => router.push("/admin/users"),
                   },
                   {
                     label: "Condominios",
                     description: "Tableros y colonias por empresa.",
                     icon: "🏙️",
-                    onPress: () => router.push("/(admin)/boards"),
+                    onPress: () => router.push("/admin/boards"),
                   },
                 ]}
               />

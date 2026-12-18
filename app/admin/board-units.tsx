@@ -1,4 +1,4 @@
-// app/(admin)/board-units.tsx
+// app/admin/board-units.tsx
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {

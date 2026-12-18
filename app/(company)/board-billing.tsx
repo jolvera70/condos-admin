@@ -1,4 +1,5 @@
 // app/(company)/board-billing.tsx
+import { ChargeStatusBadge, ReconciliationBadge, paymentMethodLabel } from "@/theme";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
@@ -417,21 +418,22 @@ export default function BoardBillingScreen() {
           const amount = parseFloat(
             String(row.Monto ?? row.monto ?? row.amount ?? row.Amount ?? "").replace(/,/g, "")
           );
-          const methodRaw = String(row.Metodo ?? row.metodo ?? row.method ?? "TRANSFER")
+          // S3-17: acepta el método en español (sin acentos ni mayúsculas) o el valor del backend.
+          const methodRaw = String(row["Método"] ?? row.Metodo ?? row.metodo ?? row["método"] ?? row.method ?? "TRANSFER")
             .trim()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
             .toUpperCase();
-          const method: PaymentMethod = (["TRANSFER", "CARD", "CASH", "OTHER"] as string[]).includes(
-            methodRaw
-          )
-            ? (methodRaw as PaymentMethod)
-            : "TRANSFER";
+          const SPANISH: Record<string, PaymentMethod> = { TRANSFERENCIA: "TRANSFER", TARJETA: "CARD", EFECTIVO: "CASH", OTRO: "OTHER" };
+          const method: PaymentMethod = SPANISH[methodRaw]
+            ?? ((["TRANSFER", "CARD", "CASH", "OTHER"] as string[]).includes(methodRaw) ? (methodRaw as PaymentMethod) : "TRANSFER");
           return { unitIdentifier, amount, method };
         })
         .filter((r) => r.unitIdentifier && !isNaN(r.amount) && r.amount > 0);
 
       if (parsed.length === 0) {
         setMsg(
-          "No se encontraron filas válidas. Usa columnas 'Unidad' y 'Monto' (y opcionalmente 'Metodo')."
+          "No se encontraron filas válidas. Usa columnas 'Unidad' y 'Monto' (y opcionalmente 'Método')."
         );
         return;
       }
@@ -513,10 +515,6 @@ export default function BoardBillingScreen() {
     }
   };
 
-  const chargeStatusTone = (s: ChargeStatus) =>
-    s === "PAID" ? "ok" : s === "OVERDUE" || s === "CANCELLED" ? "bad" : "warn";
-  const reconTone = (s: ReconciliationStatus) =>
-    s === "RECONCILED" ? "ok" : s === "REJECTED" ? "bad" : "warn";
 
   return (
     <SafeAreaView style={{
@@ -613,6 +611,11 @@ export default function BoardBillingScreen() {
                 onChangeText={setSchDueDay}
                 keyboardType="numeric"
               />
+              {/* S3-01 (D7): ayuda sobre el primer cobro automático */}
+              <Text testID="fee-schedule-d7-help" style={{ color: ui.textMuted, fontSize: 12 }}>
+                Si das de alta la cuota después del día de pago, el primer cobro automático será el mes
+                siguiente. Para cobrar este mes usa «Generar cargos».
+              </Text>
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <PillButton label="Guardar" onPress={createSchedule} />
                 <PillButton
@@ -652,8 +655,8 @@ export default function BoardBillingScreen() {
         {canManage && (
           <SectionCard title="Importar pagos en lote (Excel/CSV)">
             <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-              El archivo debe tener columnas "Unidad" y "Monto" (opcional "Metodo": TRANSFER,
-              CARD, CASH u OTHER). Cada fila cubre automáticamente los cargos pendientes más
+              El archivo debe tener columnas "Unidad" y "Monto" (opcional "Método": Transferencia,
+              Tarjeta, Efectivo u Otro). Cada fila cubre automáticamente los cargos pendientes más
               antiguos de esa unidad hasta llegar al monto indicado.
             </Text>
             {!showImport ? (
@@ -669,7 +672,7 @@ export default function BoardBillingScreen() {
                     </Text>
                     {importRows.slice(0, 10).map((r, i) => (
                       <Text key={i} style={{ color: ui.textMuted, fontSize: 11 }}>
-                        {r.unitIdentifier} — {money(r.amount)} — {r.method}
+                        {r.unitIdentifier} — {money(r.amount)} — {paymentMethodLabel(r.method)}
                       </Text>
                     ))}
                     {importRows.length > 10 && (
@@ -847,10 +850,8 @@ export default function BoardBillingScreen() {
                           <Text style={{ color: ui.text, fontSize: 12, fontWeight: "700" }}>
                             {money(c.amount)}
                           </Text>
-                          <StatusPill
-                            label={c.status}
-                            tone={chargeStatusTone(c.status)}
-                          />
+                          {/* S3-06: estado traducido con ícono (sin enums del backend) */}
+                          <ChargeStatusBadge status={c.status} />
                         </View>
                       </Pressable>
                     ))}
@@ -923,7 +924,7 @@ export default function BoardBillingScreen() {
                                     fontSize: 11,
                                   }}
                                 >
-                                  {m}
+                                  {paymentMethodLabel(m)}
                                 </Text>
                               </Pressable>
                             ))}
@@ -1030,17 +1031,14 @@ export default function BoardBillingScreen() {
                       >
                         <View>
                           <Text style={{ color: ui.text, fontSize: 12 }}>
-                            {money(p.amount)} · {p.method}
+                            {money(p.amount)} · {paymentMethodLabel(p.method)}
                           </Text>
                           <Text style={{ color: ui.textMuted, fontSize: 10 }}>
                             cubre {p.chargeIds.length} cargo(s)
                           </Text>
                         </View>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                          <StatusPill
-                            label={p.reconciliationStatus}
-                            tone={reconTone(p.reconciliationStatus)}
-                          />
+                          <ReconciliationBadge status={p.reconciliationStatus} />
                           {p.receiptFileId && (
                             <PillButton
                               label="Ver comprobante"

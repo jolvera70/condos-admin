@@ -1,0 +1,62 @@
+// e2e/fixtures/data.ts — datos de ejemplo de la especificación de Diseño (Sprint 3), tipados contra el contrato
+// real del frontend: si el contrato cambia, `tsc` falla aquí.
+import type { AccountStatement, ChargeDto, PaymentDto, PaymentInfo, StatementSummary } from "../../lib/types/api";
+
+export const ORG = "000000000000000000000a01";
+export const BOARD = "000000000000000000000b01";
+export const UNIT = "000000000000000000000c01";
+
+/** JWT de prueba: no firmado, relleno de baja entropía (DoD gitleaks). El front no valida la firma. */
+export function testJwt(sub: string): string {
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  return `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub, exp: 4102444800 })}.${"t".repeat(32)}`;
+}
+
+export type Role = "CONDOMINO" | "ADMINISTRADOR" | "SUPERVISOR" | "OPERATIVO" | "SUPERADMIN";
+export function me(role: Role, name?: string | null) {
+  return { id: `u-${role.toLowerCase()}`, email: `${role.toLowerCase()}@example.test`, name: name ?? null,
+    roles: [role], orgs: [{ orgId: ORG, role }] };
+}
+
+export const units = [{ id: UNIT, boardId: BOARD, orgId: ORG, identifier: "Torre A-302", status: "ACTIVE" }];
+
+// Todos los enums del backend aparecen en los datos: ninguno debe verse en la UI.
+export const charges: ChargeDto[] = [
+  { id: "ch1", concept: "Cuota de mantenimiento noviembre 2026", amount: "1800.00", paidAmount: "900.00", period: "2026-11", dueDate: "2026-11-20T06:00:00Z", status: "OVERDUE" },
+  { id: "ch2", concept: "Cuota de mantenimiento diciembre 2026", amount: "1800.00", paidAmount: "0.00", period: "2026-12", dueDate: "2026-12-20T06:00:00Z", status: "PENDING" },
+  { id: "ch3", concept: "Cuota de mantenimiento octubre 2026", amount: "1800.00", paidAmount: "1800.00", period: "2026-10", dueDate: "2026-10-20T06:00:00Z", status: "PAID" },
+  { id: "ch4", concept: "Cuota extraordinaria pintura", amount: "500.00", paidAmount: "0.00", dueDate: "2026-12-30T06:00:00Z", status: "CANCELLED" },
+  { id: "ch5", concept: "Ajuste de agua", amount: "300.00", paidAmount: "150.00", dueDate: "2026-12-28T06:00:00Z", status: "PARTIALLY_PAID" },
+  { id: "ch6", concept: "Cargo con estado futuro", amount: "100.00", paidAmount: "0.00", dueDate: "2026-12-29T06:00:00Z", status: "REFUNDED" },
+];
+export const payments: PaymentDto[] = [
+  { id: "p1", amount: "1800.00", method: "TRANSFER", reconciliationStatus: "RECONCILED", createdAt: "2026-10-18T17:00:00Z" },
+  { id: "p2", amount: "900.00", method: "CASH", reconciliationStatus: "PENDING", createdAt: "2026-11-25T17:00:00Z" },
+  { id: "p3", amount: "50.00", method: "CARD", reconciliationStatus: "REJECTED", createdAt: "2026-12-01T17:00:00Z" },
+  { id: "p4", amount: "75.00", method: "DEPOSIT", reconciliationStatus: "RECONCILED", createdAt: "2026-12-02T17:00:00Z" },
+];
+export const summary: StatementSummary = {
+  balance: "2700.00", overdue: "900.00", upcoming: "1800.00", creditBalance: "0.00", overdueCount: 1,
+  totalCharged: "5400.00", totalPaid: "2700.00",
+  nextDue: { chargeId: "ch2", concept: "Cuota de mantenimiento diciembre 2026", dueDate: "2026-12-20T06:00:00Z", remaining: "1800.00" },
+};
+export const summaryUpToDate: StatementSummary = { ...summary, balance: "0.00", overdue: "0.00", upcoming: "0.00", overdueCount: 0, nextDue: null };
+
+export function statement(s: StatementSummary = summary, c: ChargeDto[] = charges, p: PaymentDto[] = payments): AccountStatement {
+  const page = (n: number) => ({ page: 0, size: 100, totalElements: n, totalPages: n ? 1 : 0 });
+  return { unitId: UNIT, boardId: BOARD, totalCharged: s.totalCharged, totalPaid: s.totalPaid, balance: s.balance,
+    creditBalance: s.creditBalance, charges: c, payments: p, summary: s, chargesPage: page(c.length), paymentsPage: page(p.length) };
+}
+
+export const CLABE_OK = "032180000118359719"; // ejemplo público de la documentación de Banxico (vectores de QA)
+export const paymentInfo: PaymentInfo = {
+  configured: true, bankName: "IXE", accountHolder: "Condominio Ejemplo AC", clabe: CLABE_OK,
+  instructions: "Transfiere y conserva tu comprobante.", updatedAt: "2026-12-01T17:00:00Z", lastChange: null,
+  references: [{ unitId: UNIT, identifier: "Torre A-302", reference: "Torre A-302" }],
+};
+export const paymentInfoEmpty: PaymentInfo = { configured: false };
+
+export const announcements = [
+  { id: "a1", title: "Corte de agua el sábado", createdAt: "2026-12-14T15:00:00Z" },
+  { id: "a2", title: "Asamblea ordinaria", createdAt: "2026-12-10T15:00:00Z" },
+];

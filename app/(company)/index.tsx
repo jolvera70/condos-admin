@@ -1,4 +1,5 @@
 // app/(company)/index.tsx
+import { PaymentInfoChangesBanner } from "../../components/PaymentInfoChangesBanner";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
@@ -309,6 +310,8 @@ export default function CompanyHome() {
 
     return (
         <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 24 }}>
+            {/* S3-SEC-02: aviso de cambios recientes de CLABE/titular */}
+            <PaymentInfoChangesBanner orgId={orgId} />
             {/* Header */}
             <View
                 style={{

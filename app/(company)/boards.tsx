@@ -1290,6 +1290,25 @@ export default function BoardsCompany() {
                                   }
                               />
 
+                              {/* S3-04: datos de pago (ADMIN/SUPERADMIN editan; SUPERVISOR solo lee, D8) */}
+                              {(myRole === "ADMINISTRADOR" || myRole === "SUPERADMIN" || myRole === "SUPERVISOR") && (
+                                <PillButton
+                                    label="Datos de pago"
+                                    tone="secondary"
+                                    size="sm"
+                                    onPress={() =>
+                                        router.push({
+                                          pathname: "/(company)/board-payment-info",
+                                          params: {
+                                            boardId: b.id,
+                                            orgId: b.orgId,
+                                            boardName: b.name,
+                                          },
+                                        })
+                                    }
+                                />
+                              )}
+
                               <PillButton
                                   label="Amenidades"
                                   tone="secondary"

@@ -1,0 +1,8 @@
+# Pantallas y componentes migrados al sistema theme/ (Sprint 3). Agregar aquí cada pantalla que se migre.
+app/(auth)/login.tsx
+app/(condomino)/index.tsx
+app/(condomino)/mis-pagos.tsx
+app/(company)/board-payment-info.tsx
+components/SidebarShell.tsx
+components/PayInstructions.tsx
+components/PaymentInfoChangesBanner.tsx
