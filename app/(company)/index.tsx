@@ -1,695 +1,245 @@
 // app/(company)/index.tsx
-import { PaymentInfoChangesBanner } from "../../components/PaymentInfoChangesBanner";
-import { Ionicons } from "@expo/vector-icons";
+// S5-02 (S3-08, ARQ-30): panel general del administrador centrado en cobranza. Fila 1: KPIs de cobranza del
+// periodo (GET /billing/stats/summary). Fila 2: "Pendientes de hoy" (solo pagos por conciliar) y la tabla de
+// condominios con su barra de cobranza (GET /board/boards unido por boardId en el cliente).
 import { useRouter } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
-import { api, apiAuth } from "../../lib/api";
+import Head from "expo-router/head";
+import { Ionicons } from "@expo/vector-icons";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import {
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, KpiCard, LoadingState, PageHeader, Screen,
+  color, formatMoney, layout, radius, space, type, webFocus,
+} from "@/theme";
+import { PaymentInfoChangesBanner } from "../../components/PaymentInfoChangesBanner";
+import { apiAuth } from "../../lib/api";
+import {
+  BoardLite, BoardRowVm, boardToReconcile, collectedDelta, currentPeriod, formatPercent, isDelinquencyHigh,
+  joinBoards, periodLabel, periodMonth, shiftPeriod,
+} from "../../lib/billingStats";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
+import type { BillingSummary } from "../../lib/types/api";
 
-const ui = {
-    content: "#FBF1E1",
-    card: "#FFFFFF",
-    cardBorder: "rgba(21,19,31,0.08)",
-    purple: "#5B4CE0",
-    purpleSoft: "rgba(91,76,224,0.08)",
-    yellow: "#F1E94A",
-    textDark: "#211F2E",
-    textGray: "#8A8A94",
-    green: "#16A34A",
-    greenSoft: "rgba(22,163,74,0.12)",
-    red: "#DC2626",
-    orange: "#EA8C2E",
-    orangeSoft: "rgba(234,140,46,0.14)",
-};
-
-type Board = {
-    id: string;
-    orgId: string;
-    name: string;
-    status: "ACTIVE" | "ARCHIVED";
-    supervisorUserId?: string;
-    supervisorName?: string;
-};
-
-type CondoRow = {
-    name: string;
-    supervisor: string | null;
-    status: "AL_DIA" | "ATENCION";
-    pending: number;
-};
-
-type QuickViewRow = {
-    id: string;
-    name: string;
-    supervisor: string | null;
-    status: "AL_DIA" | "ATENCION";
-    pending: number;
-};
-
-type BoardTaskStats = {
-    boardId: string;
-    open: number;
-    inProgress: number;
-};
-
-type SupervisorWorkload = {
-    userId: string;
-    name: string;
-    condos: number;
-    pending: number;
-};
-
-const AVATAR_COLORS = ["#5B9EF9", "#F97362", "#4ADE80", "#C084FC", "#F1C84A"];
-function avatarColorFor(seed: string) {
-    let hash = 0;
-    for (let i = 0; i < seed.length; i++) hash = seed.charCodeAt(i) + ((hash << 5) - hash);
-    return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+/** Barra de cobranza: índigo-600 de 8 px sobre cantera-100, con el porcentaje a la derecha. */
+function CollectionBar({ value, name }: { value: number; name: string }) {
+  const pct = Math.max(0, Math.min(100, value));
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], width: "100%" }}>
+      <View accessibilityRole="progressbar" aria-label={`Cobranza de ${name}`} accessibilityValue={{ min: 0, max: 100, now: Math.round(pct) }}
+        style={{ flex: 1, height: 8, borderRadius: radius.pill, backgroundColor: color.bg.sunken, overflow: "hidden" }}>
+        <View style={{ width: `${pct}%`, height: "100%", backgroundColor: color.action.primary }} />
+      </View>
+      <Text style={[type.caption, { color: color.text.secondary, minWidth: 44, textAlign: "right", fontVariant: ["tabular-nums"] }]}>{`${Math.round(pct)} %`}</Text>
+    </View>
+  );
 }
 
-function MetricCard({
-                        label,
-                        value,
-                        tone = "white",
-                    }: {
-    label: string;
-    value: string;
-    tone?: "white" | "purple";
-}) {
-    const isPurple = tone === "purple";
-    return (
-        <View
-            style={{
-                flex: 1,
-                minWidth: 140,
-                backgroundColor: isPurple ? ui.purple : ui.card,
-                borderRadius: 16,
-                borderWidth: isPurple ? 0 : 1,
-                borderColor: ui.cardBorder,
-                padding: 16,
-                gap: 6,
-            }}
-        >
-            <Text
-                style={{
-                    color: isPurple ? "rgba(255,255,255,0.85)" : ui.textGray,
-                    fontSize: 12,
-                    fontWeight: "600",
-                }}
-            >
-                {label}
-            </Text>
-            <Text
-                style={{
-                    color: isPurple ? "#FFFFFF" : ui.textDark,
-                    fontSize: 26,
-                    fontWeight: "800",
-                }}
-            >
-                {value}
-            </Text>
-        </View>
-    );
-}
-
-function StatusChip({ status }: { status: "AL_DIA" | "ATENCION" }) {
-    const ok = status === "AL_DIA";
-    return (
-        <View
-            style={{
-                paddingHorizontal: 10,
-                paddingVertical: 4,
-                borderRadius: 999,
-                backgroundColor: ok ? ui.greenSoft : ui.orangeSoft,
-            }}
-        >
-            <Text style={{ color: ok ? ui.green : ui.orange, fontSize: 11, fontWeight: "700" }}>
-                {ok ? "Al día" : "Atención"}
-            </Text>
-        </View>
-    );
+/** Selector de periodo: mes anterior / siguiente (no pasa del mes actual). */
+function PeriodSelect({ period, max, onChange }: { period: string; max: string; onChange: (p: string) => void }) {
+  const atMax = period >= max;
+  return (
+    <View testID="period-select" style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <IconButton icon="chevron-back" accessibilityLabel="Mes anterior" testID="period-prev" onPress={() => onChange(shiftPeriod(period, -1))} />
+      <Text testID="period-label" style={[type.label, { color: color.text.primary, minWidth: 128, textAlign: "center" }]}>{periodLabel(period, true)}</Text>
+      {atMax ? (
+        <View style={{ width: layout.minTouch }} />
+      ) : (
+        <IconButton icon="chevron-forward" accessibilityLabel="Mes siguiente" testID="period-next" onPress={() => onChange(shiftPeriod(period, 1))} />
+      )}
+    </View>
+  );
 }
 
 export default function CompanyHome() {
-    const router = useRouter();
-    const { me, token } = useApp();
-    const orgId = me?.orgs?.[0]?.orgId ?? "";
-    const myRole: Role = highestRoleInOrg(me, orgId);
-    const isSupervisorView = myRole === "SUPERVISOR";
+  const router = useRouter();
+  const { me } = useApp();
+  const { width } = useWindowDimensions();
+  const isMobile = width < layout.breakpointMobile;
+  const kpiCols = width >= 1100 ? 4 : isMobile ? 1 : 2;
 
-    const [boards, setBoards] = useState<Board[]>([]);
-    const [operatorCount, setOperatorCount] = useState<number | null>(null);
-    const [supervisorCount, setSupervisorCount] = useState<number | null>(null);
-    const [taskStatsByBoard, setTaskStatsByBoard] = useState<BoardTaskStats[]>([]);
-    const [loading, setLoading] = useState(false);
+  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const myRole: Role = highestRoleInOrg(me, orgId);
+  const isSupervisorView = myRole === "SUPERVISOR";
 
-    useEffect(() => {
-        if (!orgId) return;
-        (async () => {
-            setLoading(true);
-            try {
-                // Un SUPERVISOR solo ve sus propios condominios; ADMINISTRADOR/SUPERADMIN ven toda la empresa.
-                // /board/tasks/stats/by-board devuelve el desglose por condominio de toda la org (sin filtro
-                // de boardId), así que se pide siempre igual y cada vista suma solo los boards que le tocan
-                // (boardList, más abajo, ya viene filtrado por rol).
-                const taskStatsUrl = `/board/tasks/stats/by-board?orgId=${orgId}&from=2000-01-01&to=2100-01-01`;
+  const maxPeriod = useMemo(() => currentPeriod(), []);
+  const [period, setPeriod] = useState(maxPeriod);
 
-                // Promise.allSettled (no Promise.all): si un endpoint todavía no está desplegado
-                // en el backend, esa sección se queda vacía en vez de tumbar TODO el panel.
-                //
-                // IMPORTANTE: solo `boards` usa `apiAuth` (que desloguea automáticamente en
-                // 401/403 — comportamiento correcto cuando el token realmente expiró). Las
-                // otras llamadas son métricas complementarias del dashboard: usan `api()`
-                // directo (sin el callback de auto-logout) para que un 401/403 puntual en
-                // una tarjeta secundaria no cierre la sesión de todo el panel.
-                const [boardsRes, operatorsRes, supervisorsRes, taskStatsRes] =
-                    await Promise.allSettled([
-                        apiAuth(`/board/boards?orgId=${orgId}&size=100`, "GET"),
-                        api(`/user/users?orgId=${orgId}&role=OPERATIVO`, "GET", undefined, token ?? undefined),
-                        api(`/user/users?orgId=${orgId}&role=SUPERVISOR`, "GET", undefined, token ?? undefined),
-                        api(taskStatsUrl, "GET", undefined, token ?? undefined),
-                    ]);
+  const [summary, setSummary] = useState<BillingSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState(false);
 
-                [
-                    ["board/boards", boardsRes],
-                    ["user/users?role=OPERATIVO", operatorsRes],
-                    ["user/users?role=SUPERVISOR", supervisorsRes],
-                    ["board/tasks/stats/by-board", taskStatsRes],
-                ].forEach(([label, res]: any) => {
-                    if (res.status === "rejected") {
-                        const status = res.reason?.status ?? "sin status";
-                        console.warn(
-                            `[CompanyHome] falló ${label} (HTTP ${status}):`,
-                            res.reason?.message ?? res.reason
-                        );
-                    }
-                });
+  const [boards, setBoards] = useState<BoardLite[]>([]);
+  const [boardsLoading, setBoardsLoading] = useState(true);
+  const [boardsError, setBoardsError] = useState(false);
 
-                const boardsRaw = boardsRes.status === "fulfilled" ? boardsRes.value : null;
-                const operatorsRaw = operatorsRes.status === "fulfilled" ? operatorsRes.value : null;
-                const supervisorsRaw = supervisorsRes.status === "fulfilled" ? supervisorsRes.value : null;
-                const taskStatsRaw = taskStatsRes.status === "fulfilled" ? taskStatsRes.value : null;
-
-                const rawList: any[] = Array.isArray(boardsRaw) ? boardsRaw : boardsRaw?.content ?? [];
-                const boardList = rawList
-                    .filter((b) => b.status === "ACTIVE")
-                    .filter((b) => !isSupervisorView || b.supervisorUserId === me?.id);
-                setBoards(
-                    boardList.map((b) => ({
-                        id: b.id,
-                        orgId: b.orgId,
-                        name: b.name,
-                        status: b.status,
-                        supervisorUserId: b.supervisorUserId,
-                        supervisorName: b.supervisorName,
-                    }))
-                );
-                setOperatorCount(Array.isArray(operatorsRaw) ? operatorsRaw.length : null);
-                setSupervisorCount(Array.isArray(supervisorsRaw) ? supervisorsRaw.length : null);
-                setTaskStatsByBoard(Array.isArray(taskStatsRaw) ? taskStatsRaw : []);
-            } finally {
-                setLoading(false);
-            }
-        })();
-    }, [orgId, token, isSupervisorView, me?.id]);
-
-    const displayName = (me as any)?.name ?? (me?.email ?? "").split("@")[0] ?? "";
-
-    /**
-     * El "supervisor asignado" por condominio, el resumen de "Equipo activo" y
-     * "Incidencias abiertas" / "Tareas pendientes" (OPEN/IN_PROGRESS vía
-     * /board/tasks/stats/by-board) ya usan datos reales del backend.
-     */
-    const taskStatsByBoardId = useMemo(() => {
-        const map = new Map<string, BoardTaskStats>();
-        for (const s of taskStatsByBoard) map.set(String(s.boardId), s);
-        return map;
-    }, [taskStatsByBoard]);
-
-    function pendingForBoard(boardId: string) {
-        const s = taskStatsByBoardId.get(boardId);
-        return s ? (s.open ?? 0) + (s.inProgress ?? 0) : 0;
+  const loadSummary = useCallback(async () => {
+    if (!orgId) return;
+    setSummaryLoading(true);
+    setSummaryError(false);
+    try {
+      const s = await apiAuth(`/billing/stats/summary?orgId=${orgId}&period=${period}`, "GET");
+      setSummary(s as BillingSummary);
+    } catch (e: any) {
+      console.warn("[CompanyHome] falló billing/stats/summary", e?.status ?? "", e?.message ?? e);
+      setSummaryError(true);
+    } finally {
+      setSummaryLoading(false);
     }
+  }, [orgId, period]);
 
-    const openTasksCount = useMemo(
-        () => boards.reduce((sum, b) => sum + pendingForBoard(b.id), 0),
-        [boards, taskStatsByBoardId]
-    );
+  const loadBoards = useCallback(async () => {
+    if (!orgId) return;
+    setBoardsLoading(true);
+    setBoardsError(false);
+    try {
+      const raw: any = await apiAuth(`/board/boards?orgId=${orgId}&size=100`, "GET");
+      const list: any[] = Array.isArray(raw) ? raw : raw?.content ?? [];
+      // Un SUPERVISOR solo ve sus condominios; ADMINISTRADOR/SUPERADMIN, toda la empresa.
+      setBoards(list
+        .filter((b) => b.status === "ACTIVE")
+        .filter((b) => !isSupervisorView || b.supervisorUserId === me?.id)
+        .map((b) => ({ id: String(b.id), orgId: b.orgId, name: b.name, supervisorName: b.supervisorName ?? null })));
+    } catch (e: any) {
+      console.warn("[CompanyHome] falló board/boards", e?.status ?? "", e?.message ?? e);
+      setBoardsError(true);
+    } finally {
+      setBoardsLoading(false);
+    }
+  }, [orgId, isSupervisorView, me?.id]);
 
-    const condoRows: CondoRow[] = useMemo(
-        () =>
-            boards.slice(0, 3).map((b) => ({
-                name: b.name,
-                supervisor: b.supervisorName ?? null,
-                status: b.supervisorName ? "AL_DIA" : "ATENCION",
-                pending: pendingForBoard(b.id),
-            })),
-        [boards, taskStatsByBoardId]
-    );
+  useEffect(() => { loadSummary(); }, [loadSummary]);
+  useEffect(() => { loadBoards(); }, [loadBoards]);
 
-    const sinSupervisorCount = boards.filter((b) => !b.supervisorName).length;
+  const rows = useMemo(() => joinBoards(boards, summary?.byBoard), [boards, summary]);
+  const reconcileTarget = useMemo(() => boardToReconcile(rows), [rows]);
 
-    /**
-     * "Tareas pendientes por supervisor" (solo vista ADMINISTRADOR/SUPERADMIN):
-     * suma de tareas OPEN/IN_PROGRESS de todos los condominios que tiene asignados
-     * cada supervisor. Se calcula en el frontend combinando `boards` (que ya trae
-     * supervisorUserId/supervisorName) con el desglose por condominio de
-     * /board/tasks/stats/by-board — no requiere un endpoint nuevo.
-     * Ordenado de mayor a menor carga pendiente, para resaltar primero al
-     * supervisor que necesita más atención.
-     */
-    const supervisorWorkloads: SupervisorWorkload[] = useMemo(() => {
-        const map = new Map<string, SupervisorWorkload>();
-        for (const b of boards) {
-            if (!b.supervisorUserId) continue;
-            const existing = map.get(b.supervisorUserId) ?? {
-                userId: b.supervisorUserId,
-                name: b.supervisorName ?? "Supervisor",
-                condos: 0,
-                pending: 0,
-            };
-            existing.condos += 1;
-            existing.pending += pendingForBoard(b.id);
-            map.set(b.supervisorUserId, existing);
-        }
-        return Array.from(map.values()).sort((a, b) => b.pending - a.pending || b.condos - a.condos);
-    }, [boards, taskStatsByBoardId]);
+  const openBilling = (b: { id: string; orgId?: string; name: string }, tab?: "reconciliation") =>
+    router.push({ pathname: "/(company)/board-billing", params: { boardId: b.id, orgId: b.orgId ?? orgId, boardName: b.name, ...(tab ? { tab } : {}) } });
+  const goReconcile = () => (reconcileTarget ? openBilling(reconcileTarget, "reconciliation") : router.push("/(company)/boards"));
 
-    /** Alerta de la columna derecha del Panel General: prioriza condominios sin
-     * supervisor asignado; si todos tienen supervisor, avisa del supervisor con
-     * más tareas pendientes acumuladas (umbral: 5 o más). */
-    const alertBanner = useMemo(() => {
-        if (sinSupervisorCount > 0) {
-            return { type: "sin_supervisor" as const, count: sinSupervisorCount };
-        }
-        const highest = supervisorWorkloads[0];
-        if (highest && highest.pending >= 5) {
-            return { type: "high_pending" as const, name: highest.name, pending: highest.pending };
-        }
-        return null;
-    }, [sinSupervisorCount, supervisorWorkloads]);
+  /* ---------- Fila 1: KPIs ---------- */
+  const delta = summary ? collectedDelta(summary) : null;
+  const prevMonth = periodMonth(shiftPeriod(period, -1));
+  const pendingCount = summary?.pendingReconciliation?.count ?? 0;
+  const highDelinquency = isDelinquencyHigh(summary?.delinquencyRate);
 
-    /** "Condominios (vista rápida)" del Panel General: todos los condominios
-     * activos con su supervisor y tareas pendientes, ordenados para resaltar
-     * primero los que necesitan más atención (mayor número de pendientes primero). */
-    const quickViewRows: QuickViewRow[] = useMemo(
-        () =>
-            boards
-                .map((b) => ({
-                    id: b.id,
-                    name: b.name,
-                    supervisor: b.supervisorName ?? null,
-                    status: (b.supervisorName ? "AL_DIA" : "ATENCION") as "AL_DIA" | "ATENCION",
-                    pending: pendingForBoard(b.id),
-                }))
-                .sort((a, b) => b.pending - a.pending)
-                .slice(0, 8),
-        [boards, taskStatsByBoardId]
-    );
+  const kpis = [
+    <KpiCard key="collected" testID="kpi-collected" label="Recaudado" tone="success" icon="cash-outline" loading={summaryLoading}
+      value={formatMoney(summary?.collected, { decimals: 0 })}
+      caption={delta === null ? `Pagos conciliados en ${periodMonth(period)}` : (
+        <Text style={[type.caption, { color: delta >= 0 ? color.feedback.success.fg : color.feedback.error.fg }]}>
+          {`${delta >= 0 ? "▲" : "▼"} ${Math.abs(delta)} % vs. ${prevMonth}`}
+        </Text>
+      )} />,
+    <KpiCard key="outstanding" testID="kpi-outstanding" label="Por cobrar" tone="info" icon="time-outline" loading={summaryLoading}
+      value={formatMoney(summary?.outstanding, { decimals: 0 })}
+      caption={`${summary?.unitsWithBalance ?? 0} ${summary?.unitsWithBalance === 1 ? "unidad" : "unidades"} con saldo`} />,
+    <KpiCard key="delinquency" testID="kpi-delinquency" label="Morosidad" tone={highDelinquency ? "error" : "neutral"} icon="alert-circle-outline"
+      loading={summaryLoading} value={formatPercent(summary?.delinquencyRate)}
+      caption={highDelinquency ? (
+        <Text testID="kpi-delinquency-caption" style={[type.caption, { color: color.feedback.error.fg }]}>● Arriba de 15 %</Text>
+      ) : "Saldo vencido sobre lo cargado"} />,
+    <KpiCard key="pending" testID="kpi-pending-reconciliation" label="Pagos por conciliar" tone="info" icon="checkmark-done-outline"
+      loading={summaryLoading} value={String(pendingCount)} onPress={summaryLoading ? undefined : goReconcile}
+      caption={<Text style={[type.caption, { color: color.text.link }]}>{`${formatMoney(summary?.pendingReconciliation?.amount, { decimals: 0 })} · Revisar ›`}</Text>} />,
+  ];
+  const kpiRows: React.ReactNode[][] = [];
+  for (let i = 0; i < kpis.length; i += kpiCols) kpiRows.push(kpis.slice(i, i + kpiCols));
 
-    return (
-        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: 24 }}>
-            {/* S3-SEC-02: aviso de cambios recientes de CLABE/titular */}
-            <PaymentInfoChangesBanner orgId={orgId} />
-            {/* Header */}
-            <View
-                style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    alignItems: "flex-start",
-                    marginBottom: 20,
-                }}
-            >
-                <View>
-                    <Text style={{ color: ui.textDark, fontSize: 22, fontWeight: "800" }}>
-                        {isSupervisorView ? "Panel de supervisión" : "Panel General"}
-                    </Text>
-                    <Text style={{ color: ui.textGray, fontSize: 13, marginTop: 2 }}>
-                        {loading
-                            ? "Cargando…"
-                            : isSupervisorView
-                                ? `${boards.length} condominios bajo tu gestión`
-                                : "Toda la operación de la empresa, en un vistazo"}
-                    </Text>
-                </View>
-                <View
-                    style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 20,
-                        backgroundColor: "#FFFFFF",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderWidth: 1,
-                        borderColor: ui.cardBorder,
-                    }}
-                >
-                    <Ionicons name="notifications-outline" size={18} color={ui.textDark} />
-                    <View
-                        style={{
-                            position: "absolute",
-                            top: 8,
-                            right: 9,
-                            width: 7,
-                            height: 7,
-                            borderRadius: 4,
-                            backgroundColor: ui.red,
-                        }}
-                    />
-                </View>
-            </View>
+  /* ---------- Fila 2 ---------- */
+  const todayCard = (
+    <Card title="Pendientes de hoy" testID="today-pending" style={{ flex: 1 }}>
+      {summaryLoading ? <LoadingState variant="list" rows={1} /> : summaryError ? (
+        <ErrorState compact message="No pudimos cargar los pendientes." onRetry={loadSummary} />
+      ) : pendingCount > 0 ? (
+        <View testID="today-pending-reconciliation" style={{ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: 56 }}>
+          <View style={{ width: 36, height: 36, borderRadius: radius.md, backgroundColor: color.feedback.warning.bg, alignItems: "center", justifyContent: "center" }}>
+            <Text style={[type.bodyStrong, { color: color.feedback.warning.fg }]}>{pendingCount}</Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[type.bodyStrong, { color: color.text.primary }]}>Pagos por conciliar</Text>
+            <Text style={[type.caption, { color: color.text.muted }]}>{`${formatMoney(summary?.pendingReconciliation?.amount)} por revisar`}</Text>
+          </View>
+          <Button label="Revisar" variant="ghost" onPress={goReconcile} testID="today-pending-review" />
+        </View>
+      ) : (
+        <View testID="today-pending-empty" style={{ flexDirection: "row", alignItems: "center", gap: space[3], minHeight: 56 }}>
+          <Ionicons name="checkmark-done" size={22} color={color.feedback.success.fg} />
+          <Text style={[type.body, { color: color.text.secondary, flexShrink: 1 }]}>Todo al día. No hay pendientes para hoy.</Text>
+        </View>
+      )}
+    </Card>
+  );
 
-            {/* Métricas */}
-            <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap", marginBottom: 22 }}>
-                {isSupervisorView ? (
-                    <>
-                        <MetricCard label="Condominios activos" value={String(boards.length)} tone="purple" />
-                        <MetricCard label="Operadores" value={operatorCount != null ? String(operatorCount) : "—"} />
-                        <MetricCard label="Incidencias abiertas" value={String(openTasksCount)} />
-                    </>
-                ) : (
-                    <>
-                        <MetricCard label="Condominios totales" value={String(boards.length)} tone="purple" />
-                        <MetricCard
-                            label="Supervisores"
-                            value={supervisorCount != null ? String(supervisorCount) : "—"}
-                        />
-                        <MetricCard label="Operadores" value={operatorCount != null ? String(operatorCount) : "—"} />
-                        <MetricCard label="Tareas pendientes" value={String(openTasksCount)} />
-                    </>
-                )}
-            </View>
+  const boardLink = (r: BoardRowVm) => (
+    <Pressable accessibilityRole="link" onPress={() => openBilling(r)} testID={`boards-table-link-${r.id}`}
+      style={(s: any) => [{ minHeight: layout.minTouch, justifyContent: "center" }, webFocus(!!s.focused)]}>
+      <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.link }]}>{r.name}</Text>
+    </Pressable>
+  );
 
-            {loading ? (
-                <ActivityIndicator color={ui.purple} style={{ marginTop: 20 }} />
-            ) : isSupervisorView ? (
-                // ============ Vista SUPERVISOR ============
-                <View style={{ flexDirection: "row", gap: 16, flexWrap: "wrap" }}>
-                    <View style={{ flex: 1, minWidth: 300, gap: 12 }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                            <Text style={{ color: ui.textDark, fontSize: 15, fontWeight: "800" }}>
-                                Tus condominios
-                            </Text>
-                            <Pressable onPress={() => router.push("/(company)/boards")}>
-                                <Text style={{ color: ui.purple, fontSize: 13, fontWeight: "700" }}>Ver todos</Text>
-                            </Pressable>
-                        </View>
+  const boardsCard = (
+    <Card title="Condominios" padding="none" testID="boards-card" style={{ flex: isMobile ? undefined : 1.6 }}
+      action={{ label: "Ver todos", onPress: () => router.push("/(company)/boards"), testID: "boards-see-all" }}>
+      {boardsLoading ? <View style={{ padding: space[4] }}><LoadingState variant="list" rows={3} /></View> : boardsError ? (
+        <ErrorState compact message="No pudimos cargar tus condominios." onRetry={loadBoards} />
+      ) : rows.length === 0 ? (
+        <EmptyState compact testID="boards-empty" icon="business-outline" title="Aún no tienes condominios"
+          description="Da de alta tu primer condominio para empezar a cobrar."
+          action={{ label: "Crear condominio", onPress: () => router.push("/(company)/boards") }} />
+      ) : (
+        <DataTable<BoardRowVm>
+          testID="boards-table"
+          accessibilityLabel="Condominios y su cobranza"
+          rows={rows}
+          rowKey={(r) => r.id}
+          columns={[
+            { key: "name", header: "Condominio", flex: 2, render: boardLink },
+            { key: "units", header: "Unidades", align: "right", render: (r) => String(r.units) },
+            { key: "collection", header: "Cobranza", flex: 2, render: (r) => <CollectionBar value={r.collectionRate} name={r.name} /> },
+            { key: "delinquent", header: "Con adeudo", align: "right", render: (r) => r.delinquentHigh
+              ? <Badge tone="error" size="sm" label={String(r.delinquentUnits)} />
+              : String(r.delinquentUnits) },
+            { key: "supervisor", header: "Supervisor", flex: 1.5, render: (r) => (
+              <Text numberOfLines={1} style={[type.body, { color: r.supervisor ? color.text.primary : color.text.muted }]}>{r.supervisor ?? "Sin asignar"}</Text>
+            ) },
+          ]}
+          mobileRow={(r) => ({
+            title: r.name,
+            subtitle: `${r.units} ${r.units === 1 ? "unidad" : "unidades"} · ${r.delinquentUnits} con adeudo`,
+            trailing: <Text style={[type.bodyStrong, { color: color.text.primary, fontVariant: ["tabular-nums"] }]}>{`${Math.round(r.collectionRate)} %`}</Text>,
+            onPress: () => openBilling(r),
+          })}
+        />
+      )}
+    </Card>
+  );
 
-                        {condoRows.length === 0 && !loading && (
-                            <View
-                                style={{
-                                    backgroundColor: ui.card,
-                                    borderRadius: 16,
-                                    borderWidth: 1,
-                                    borderColor: ui.cardBorder,
-                                    padding: 20,
-                                }}
-                            >
-                                <Text style={{ color: ui.textGray, fontSize: 13 }}>
-                                    Todavía no tienes condominios registrados.
-                                </Text>
-                            </View>
-                        )}
+  const nBoards = rows.length;
+  return (
+    <Screen testID="company-home">
+      <Head><title>Panel general · condomina</title></Head>
+      {/* S3-SEC-02: aviso de cambios recientes de CLABE/titular */}
+      <PaymentInfoChangesBanner orgId={orgId} />
+      <PageHeader
+        title={isSupervisorView ? "Panel de supervisión" : "Panel general"}
+        subtitle={`Cobranza de ${periodLabel(period)}${boardsLoading ? "" : ` · ${nBoards} ${nBoards === 1 ? "condominio" : "condominios"}`}`}
+        actions={<PeriodSelect period={period} max={maxPeriod} onChange={setPeriod} />}
+      />
 
-                        {condoRows.map((row) => (
-                            <Pressable
-                                key={row.name}
-                                onPress={() => router.push("/(company)/boards")}
-                                style={{
-                                    flexDirection: "row",
-                                    alignItems: "center",
-                                    gap: 12,
-                                    backgroundColor: ui.card,
-                                    borderRadius: 16,
-                                    borderWidth: 1,
-                                    borderColor: ui.cardBorder,
-                                    padding: 14,
-                                }}
-                            >
-                                <View
-                                    style={{
-                                        width: 38,
-                                        height: 38,
-                                        borderRadius: 10,
-                                        backgroundColor: ui.purpleSoft,
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                    }}
-                                >
-                                    <Ionicons name="business-outline" size={18} color={ui.purple} />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={{ color: ui.textDark, fontSize: 14, fontWeight: "700" }}>
-                                        {row.name}
-                                    </Text>
-                                    <Text style={{ color: ui.textGray, fontSize: 12, marginTop: 1 }}>
-                                        {row.supervisor ? `Supervisor: ${row.supervisor}` : "Sin supervisor asignado"}
-                                    </Text>
-                                    <Text style={{ color: ui.textGray, fontSize: 11, marginTop: 1 }}>
-                                        Tareas pendientes: {row.pending}
-                                    </Text>
-                                </View>
-                                <StatusChip status={row.status} />
-                            </Pressable>
-                        ))}
-                    </View>
-                </View>
-            ) : (
-                // ============ Vista ADMINISTRADOR/SUPERADMIN — "Panel General" ============
-                <>
-                    <View style={{ flexDirection: "row", gap: 16, flexWrap: "wrap" }}>
-                        {/* Columna izquierda: Supervisores y su cartera */}
-                        <View style={{ flex: 2, minWidth: 320, gap: 12 }}>
-                            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                                <Text style={{ color: ui.textDark, fontSize: 15, fontWeight: "800" }}>
-                                    Tareas pendientes por supervisor
-                                </Text>
-                                <Pressable onPress={() => router.push("/(company)/users")}>
-                                    <Text style={{ color: ui.purple, fontSize: 13, fontWeight: "700" }}>Ver todos</Text>
-                                </Pressable>
-                            </View>
+      <View testID="kpi-row" style={{ gap: space[4], marginBottom: space[6] }}>
+        {summaryError ? (
+          <Card testID="kpi-error"><ErrorState compact message="No pudimos cargar la cobranza." onRetry={loadSummary} /></Card>
+        ) : kpiRows.map((r, i) => (
+          <View key={i} style={{ flexDirection: "row", gap: space[4] }}>{r}</View>
+        ))}
+      </View>
 
-                            {supervisorWorkloads.length === 0 && !loading && (
-                                <View
-                                    style={{
-                                        backgroundColor: ui.card,
-                                        borderRadius: 16,
-                                        borderWidth: 1,
-                                        borderColor: ui.cardBorder,
-                                        padding: 20,
-                                    }}
-                                >
-                                    <Text style={{ color: ui.textGray, fontSize: 13 }}>
-                                        Todavía no has asignado supervisores a tus condominios.
-                                    </Text>
-                                </View>
-                            )}
-
-                            {supervisorWorkloads.map((s) => (
-                                <Pressable
-                                    key={s.userId}
-                                    onPress={() => router.push("/(company)/boards")}
-                                    style={{
-                                        flexDirection: "row",
-                                        alignItems: "center",
-                                        gap: 12,
-                                        backgroundColor: ui.card,
-                                        borderRadius: 16,
-                                        borderWidth: 1,
-                                        borderColor: ui.cardBorder,
-                                        padding: 14,
-                                    }}
-                                >
-                                    <View
-                                        style={{
-                                            width: 38,
-                                            height: 38,
-                                            borderRadius: 19,
-                                            backgroundColor: avatarColorFor(s.userId),
-                                            alignItems: "center",
-                                            justifyContent: "center",
-                                        }}
-                                    >
-                                        <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 14 }}>
-                                            {s.name.charAt(0).toUpperCase()}
-                                        </Text>
-                                    </View>
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={{ color: ui.textDark, fontSize: 14, fontWeight: "700" }}>
-                                            {s.name}
-                                        </Text>
-                                        <Text style={{ color: ui.textGray, fontSize: 12, marginTop: 1 }}>
-                                            {s.condos} condominio{s.condos === 1 ? "" : "s"}
-                                        </Text>
-                                    </View>
-                                    <View
-                                        style={{
-                                            paddingHorizontal: 10,
-                                            paddingVertical: 4,
-                                            borderRadius: 999,
-                                            backgroundColor: s.pending === 0 ? ui.greenSoft : ui.orangeSoft,
-                                        }}
-                                    >
-                                        <Text
-                                            style={{
-                                                color: s.pending === 0 ? ui.green : ui.orange,
-                                                fontSize: 11,
-                                                fontWeight: "700",
-                                            }}
-                                        >
-                                            {s.pending} pendiente{s.pending === 1 ? "" : "s"}
-                                        </Text>
-                                    </View>
-                                </Pressable>
-                            ))}
-                        </View>
-
-                        {/* Columna derecha: alerta */}
-                        <View style={{ flex: 1, minWidth: 260, gap: 16 }}>
-                            {alertBanner?.type === "sin_supervisor" && (
-                                <View
-                                    style={{
-                                        flexDirection: "row",
-                                        gap: 10,
-                                        backgroundColor: ui.orangeSoft,
-                                        borderRadius: 16,
-                                        padding: 14,
-                                    }}
-                                >
-                                    <Ionicons name="warning-outline" size={18} color={ui.orange} />
-                                    <Text style={{ color: "#8A4E12", fontSize: 12.5, flex: 1, lineHeight: 18 }}>
-                                        <Text style={{ fontWeight: "800" }}>{alertBanner.count} condominio(s)</Text> sin
-                                        supervisor asignado esta semana. Revisa la asignación de equipo.
-                                    </Text>
-                                </View>
-                            )}
-                            {alertBanner?.type === "high_pending" && (
-                                <View
-                                    style={{
-                                        flexDirection: "row",
-                                        gap: 10,
-                                        backgroundColor: ui.orangeSoft,
-                                        borderRadius: 16,
-                                        padding: 14,
-                                    }}
-                                >
-                                    <Ionicons name="warning-outline" size={18} color={ui.orange} />
-                                    <Text style={{ color: "#8A4E12", fontSize: 12.5, flex: 1, lineHeight: 18 }}>
-                                        <Text style={{ fontWeight: "800" }}>{alertBanner.name}</Text> tiene{" "}
-                                        {alertBanner.pending} tareas pendientes — la carga más alta del equipo.
-                                    </Text>
-                                </View>
-                            )}
-                        </View>
-                    </View>
-
-                    {/* Condominios (vista rápida) */}
-                    <View style={{ marginTop: 24 }}>
-                        <View
-                            style={{
-                                flexDirection: "row",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                marginBottom: 12,
-                            }}
-                        >
-                            <Text style={{ color: ui.textDark, fontSize: 15, fontWeight: "800" }}>
-                                Condominios (vista rápida)
-                            </Text>
-                            <Pressable onPress={() => router.push("/(company)/boards")}>
-                                <Text style={{ color: ui.purple, fontSize: 13, fontWeight: "700" }}>Ver todos</Text>
-                            </Pressable>
-                        </View>
-
-                        <View
-                            style={{
-                                backgroundColor: ui.card,
-                                borderRadius: 16,
-                                borderWidth: 1,
-                                borderColor: ui.cardBorder,
-                                overflow: "hidden",
-                            }}
-                        >
-                            <View
-                                style={{
-                                    flexDirection: "row",
-                                    paddingHorizontal: 16,
-                                    paddingVertical: 10,
-                                    borderBottomWidth: 1,
-                                    borderBottomColor: ui.cardBorder,
-                                }}
-                            >
-                                <Text style={{ flex: 2, color: ui.textGray, fontSize: 11, fontWeight: "700" }}>
-                                    CONDOMINIO
-                                </Text>
-                                <Text style={{ flex: 1, color: ui.textGray, fontSize: 11, fontWeight: "700" }}>
-                                    SUPERVISOR
-                                </Text>
-                                <Text style={{ flex: 1, color: ui.textGray, fontSize: 11, fontWeight: "700" }}>
-                                    PENDIENTES
-                                </Text>
-                                <Text
-                                    style={{
-                                        flex: 1,
-                                        color: ui.textGray,
-                                        fontSize: 11,
-                                        fontWeight: "700",
-                                        textAlign: "right",
-                                    }}
-                                >
-                                    ESTADO
-                                </Text>
-                            </View>
-
-                            {quickViewRows.length === 0 && (
-                                <Text style={{ color: ui.textGray, fontSize: 13, padding: 16 }}>
-                                    No hay condominios activos todavía.
-                                </Text>
-                            )}
-
-                            {quickViewRows.map((row, i) => (
-                                <Pressable
-                                    key={row.id}
-                                    onPress={() => router.push("/(company)/boards")}
-                                    style={{
-                                        flexDirection: "row",
-                                        alignItems: "center",
-                                        paddingHorizontal: 16,
-                                        paddingVertical: 12,
-                                        borderBottomWidth: i < quickViewRows.length - 1 ? 1 : 0,
-                                        borderBottomColor: ui.cardBorder,
-                                    }}
-                                >
-                                    <Text
-                                        style={{ flex: 2, color: ui.textDark, fontSize: 13, fontWeight: "600" }}
-                                        numberOfLines={1}
-                                    >
-                                        {row.name}
-                                    </Text>
-                                    <Text style={{ flex: 1, color: ui.textGray, fontSize: 12 }} numberOfLines={1}>
-                                        {row.supervisor ?? "—"}
-                                    </Text>
-                                    <Text
-                                        style={{
-                                            flex: 1,
-                                            fontSize: 12,
-                                            fontWeight: "700",
-                                            color: row.pending > 0 ? ui.orange : ui.green,
-                                        }}
-                                    >
-                                        {row.pending}
-                                    </Text>
-                                    <View style={{ flex: 1, alignItems: "flex-end" }}>
-                                        <StatusChip status={row.status} />
-                                    </View>
-                                </Pressable>
-                            ))}
-                        </View>
-                    </View>
-                </>
-            )}
-        </ScrollView>
-    );
+      <View style={{ flexDirection: isMobile ? "column" : "row", gap: space[4], alignItems: isMobile ? "stretch" : "flex-start" }}>
+        {todayCard}
+        {boardsCard}
+      </View>
+    </Screen>
+  );
 }
-

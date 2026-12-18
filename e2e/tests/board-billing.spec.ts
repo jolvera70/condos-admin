@@ -1,20 +1,38 @@
-// S4-03 (ARQ-29, bug P1): cobranza del administrador. Botón "Generar cargos" deshabilitado con contraste ≥ 3:1,
-// chips de método a ≥ 12 px y la sección "Generar cargos del mes" sin violaciones de contraste de axe.
+// S4-03 (ARQ-29) + S5-03 (S3-08, ARQ-30, ARQ-37): "Cobranza" del administrador con la API simulada.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import * as d from "../fixtures/data";
-import { login, mockApi } from "../fixtures/harness";
+import { assertDodVisual, fixClock, login, mockApi, type ApiMap } from "../fixtures/harness";
 
-const url = `/board-billing?boardId=${d.BOARD}&orgId=${d.ORG}&boardName=Ejemplo`;
+const url = `/board-billing?boardId=${d.BOARD}&orgId=${d.ORG}&boardName=Torres%20del%20Sol`;
 
-function billingApi() {
+const schedule = { id: "fs1", name: "Cuota de mantenimiento mensual", amount: 1800, currency: "MXN", frequency: "MONTHLY", dueDayOfPeriod: 10, active: true };
+const boardCharges = d.charges.map((c) => ({ ...c, unitId: d.UNIT, boardId: d.BOARD, type: "REGULAR" }));
+// chargeIds ausente en uno (ARQ-37: sin pantalla en blanco) y con comprobante en otro.
+const pendingPayments = [
+  { id: "pp1", unitId: d.UNIT, amount: "1800.00", method: "TRANSFER", reconciliationStatus: "PENDING", createdAt: "2026-12-10T17:00:00Z", chargeIds: ["ch2"], receiptFileId: "r1" },
+  { id: "pp2", unitId: d.UNIT, amount: "900.00", method: "CASH", reconciliationStatus: "PENDING", createdAt: "2026-12-12T17:00:00Z" },
+];
+
+function billingApi(over: ApiMap = {}): ApiMap {
   return {
     "/auth/me": { body: d.me("ADMINISTRADOR") },
-    "GET /billing/boards/*/schedules": { body: [] }, // sin cuota → "Generar cargos" deshabilitado
+    "GET /billing/boards/*/schedules": { body: [schedule] },
     "GET /board/boards/*/units": { body: d.units },
-    // chargeIds explícitos: la pantalla lee p.chargeIds.length sin "?." (hallazgo anotado para el backlog).
+    "GET /billing/charges": { body: { content: boardCharges, totalElements: boardCharges.length } },
+    "GET /billing/payments": { body: { content: pendingPayments, totalElements: pendingPayments.length } },
     "GET /billing/account-statement": { body: d.statement(d.summary, d.charges, d.payments.map((p) => ({ ...p, chargeIds: [] }))) },
+    ...over,
   };
+}
+
+async function open(page: Page, over: ApiMap = {}, query = "") {
+  await fixClock(page);
+  await login(page, "ADMINISTRADOR");
+  const api = await mockApi(page, billingApi(over));
+  await page.goto(url + query);
+  await expect(page.getByTestId("board-billing")).toBeVisible();
+  return api;
 }
 
 /** Contraste texto/fondo del botón, con la opacidad efectiva (WCAG 2.x, fórmula de luminancia relativa). */
@@ -47,30 +65,27 @@ async function axeContrast(page: Page, selector: string) {
   return r.violations.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`);
 }
 
-test("S4-03: 'Generar cargos' deshabilitado ≥ 3:1, texto ≥ 12 px y la sección sin violaciones de axe", async ({ page }) => {
-  await login(page, "ADMINISTRADOR");
-  await mockApi(page, billingApi());
-  await page.goto(url);
-  const section = page.getByTestId("billing-generate-section");
-  await expect(section).toBeVisible();
+test("S4-03: 'Generar cargos' deshabilitado sin cuota ≥ 3:1, sin opacidad, y EmptyState 'Configurar cuota'", async ({ page }) => {
+  await open(page, { "GET /billing/boards/*/schedules": { body: [] } });
   const btn = page.getByTestId("billing-generate-btn");
   await expect(btn).toHaveAttribute("aria-disabled", "true");
-
   const c = await buttonContrast(btn);
   expect(c.opacity, "sin opacidad encima del estado deshabilitado").toBe(1);
   expect(c.ratio, "contraste del botón deshabilitado").toBeGreaterThanOrEqual(3);
+  expect((await fontSizes(btn)).filter((f) => f.px < 12)).toEqual([]);
+  expect(await axeContrast(page, '[data-testid="billing-generate-btn"]')).toEqual([]);
 
-  const small = (await fontSizes(section)).filter((f) => f.px < 12);
-  expect(small, "texto < 12 px en la sección").toEqual([]);
-  expect(await axeContrast(page, '[data-testid="billing-generate-section"]'), "axe en la sección").toEqual([]);
+  const empty = page.getByTestId("billing-empty-schedule");
+  await expect(empty).toContainText("Aún no hay cuota configurada");
+  await empty.getByRole("button", { name: "Configurar cuota" }).click();
+  await expect(page.getByTestId("billing-tab-schedule")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("fee-schedule-d7-help")).toBeVisible();
 });
 
 test("S4-03: chips de método de pago a ≥ 12 px, en español y sin violaciones de contraste", async ({ page }) => {
-  await login(page, "ADMINISTRADOR");
-  await mockApi(page, billingApi());
-  await page.goto(url);
-  await page.getByRole("button", { name: "Torre A-302" }).click();
-  await page.getByRole("button", { name: "Registrar pago" }).click();
+  await open(page);
+  await page.getByTestId("billing-register-open").click();
+  await page.getByTestId(`billing-unit-${d.UNIT}`).click();
   const chip = page.getByTestId("billing-method-TRANSFER");
   await expect(chip).toBeVisible();
   await expect(chip).toHaveText("Transferencia");
@@ -81,4 +96,114 @@ test("S4-03: chips de método de pago a ≥ 12 px, en español y sin violaciones
   }
   const chips = await axeContrast(page, '[data-testid^="billing-method-"]');
   expect(chips.filter((v) => v.startsWith("color-contrast")), "contraste de los chips").toEqual([]);
+});
+
+test("S5-03: migas, acciones, pestañas con contador y tabla de cargos; DoD visual (sin enums, axe, 44 px)", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("navigation", { name: "Migas de pan" })).toContainText("Condominios");
+  await expect(page.getByRole("navigation", { name: "Migas de pan" })).toContainText("Torres del Sol");
+  await expect(page.getByRole("navigation", { name: "Migas de pan" })).toContainText("Cobranza");
+  await expect(page.getByTestId("billing-generate-btn")).toBeEnabled();
+  await expect(page.getByTestId("billing-register-open")).toBeVisible();
+  await expect(page.getByTestId("billing-tab-charges")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("billing-tab-reconciliation")).toContainText("Pagos por conciliar (2)");
+  await expect(page.getByTestId("billing-charges-table")).toContainText("Cuota de mantenimiento noviembre 2026");
+  await expect(page.getByTestId("billing-charges-table")).toContainText("Torre A-302");
+  await assertDodVisual(page); // incluye la regla nested-interactive de axe (ARQ-37)
+});
+
+test("S5-03: filtros de estado piden la lista con el estado (Vencidos → OVERDUE)", async ({ page }) => {
+  const seen: string[] = [];
+  await open(page, {
+    "GET /billing/charges": async (route: Route) => {
+      seen.push(new URL(route.request().url()).searchParams.get("status") ?? "ALL");
+      await route.fulfill({ json: { content: boardCharges.filter((c) => c.status === "OVERDUE"), totalElements: 1 } });
+    },
+  });
+  await page.getByTestId("billing-filter-OVERDUE").click();
+  await expect(page.getByTestId("billing-filter-OVERDUE")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => seen).toContain("OVERDUE");
+});
+
+test("S5-03 (visual 4): rechazo con motivo obligatorio → Dialog destructivo, envía reason y muestra Toast", async ({ page }) => {
+  let body: any = null;
+  await open(page, {
+    "POST /billing/payments/*/reconcile": async (route: Route) => {
+      body = route.request().postDataJSON();
+      await route.fulfill({ json: { ...pendingPayments[0], reconciliationStatus: "REJECTED", rejectionReason: body.reason } });
+    },
+  }, "&tab=reconciliation");
+  await expect(page.getByTestId("billing-tab-reconciliation")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("billing-payment-pp2")).toContainText("cubre 0 cargos"); // chargeIds ausente: sin pantalla en blanco
+  await page.getByTestId("billing-reject-pp1").click();
+  const dialog = page.getByTestId("reject-dialog");
+  await expect(dialog).toContainText("¿Rechazar este pago?");
+  const confirm = page.getByTestId("reject-confirm");
+  await expect(confirm).toHaveAttribute("aria-disabled", "true");
+  await page.getByTestId("reject-reason").fill("x");
+  await expect(confirm).not.toHaveAttribute("aria-disabled", "true");
+  await confirm.click();
+  await expect(dialog).toContainText("Escribe al menos 3 caracteres.");
+  expect(body).toBeNull();
+  await page.getByTestId("reject-reason").fill("El monto no coincide con el depósito");
+  await confirm.click();
+  await expect.poll(() => body).toEqual({ approve: false, reason: "El monto no coincide con el depósito" });
+  await expect(page.getByText("Pago rechazado. El condómino verá el motivo.")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("S5-03: un 400 del backend al rechazar se muestra en el campo, sin JSON crudo", async ({ page }) => {
+  await open(page, {
+    "POST /billing/payments/*/reconcile": { status: 400, body: { message: "El motivo de rechazo no puede incluir enlaces", status: 400 } },
+  }, "&tab=reconciliation");
+  await page.getByTestId("billing-reject-pp1").click();
+  await page.getByTestId("reject-reason").fill("ver www.ejemplo.test");
+  await page.getByTestId("reject-confirm").click();
+  await expect(page.getByTestId("reject-dialog")).toContainText("El motivo de rechazo no puede incluir enlaces");
+  await expect(page.getByTestId("reject-dialog")).not.toContainText("{");
+});
+
+test("S5-03: confirmar un pago concilia (approve=true) y muestra Toast", async ({ page }) => {
+  let body: any = null;
+  await open(page, {
+    "POST /billing/payments/*/reconcile": async (route: Route) => {
+      body = route.request().postDataJSON();
+      await route.fulfill({ json: { ...pendingPayments[0], reconciliationStatus: "RECONCILED" } });
+    },
+  }, "&tab=reconciliation");
+  await page.getByTestId("billing-confirm-pp1").click();
+  await expect.poll(() => body).toEqual({ approve: true });
+  await expect(page.getByText("Pago conciliado.")).toBeVisible();
+});
+
+test("S5-03 (ARQ-37): a 390 px no hay desborde horizontal en ninguna pestaña; DoD visual en conciliación", async ({ page }, info) => {
+  test.skip(info.project.name !== "mobile", "criterio móvil");
+  await open(page, {}, "&tab=reconciliation");
+  for (const t of ["reconciliation", "charges", "schedule"]) {
+    await page.getByTestId(`billing-tab-${t}`).click();
+    await expect(page.getByTestId(`billing-tab-${t}`)).toHaveAttribute("aria-selected", "true");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, `desborde en ${t}`).toBeLessThanOrEqual(0);
+    // S5-REV-01: la pestaña activa se ve completa (no recortada) dentro de 390 px.
+    const tab = page.getByTestId(`billing-tab-${t}`);
+    const box = await tab.boundingBox();
+    expect(box, `caja de ${t}`).not.toBeNull();
+    expect(box!.x, `pestaña ${t} empieza dentro`).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width, `pestaña ${t} termina dentro`).toBeLessThanOrEqual(390 + 1);
+    const clipped = await tab.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+    expect(clipped, `texto de ${t} recortado`).toBe(false);
+  }
+  await page.getByTestId("billing-tab-reconciliation").click();
+  await assertDodVisual(page);
+});
+
+test("S5-03 (D-6): sin pagos por conciliar → 'No hay pagos por conciliar'; error de cargos → ErrorState", async ({ page }) => {
+  await open(page, {
+    "GET /billing/payments": { body: { content: [], totalElements: 0 } },
+    "GET /billing/charges": { status: 500, body: { message: "boom" } },
+  });
+  await expect(page.getByTestId("billing-charges")).toContainText("No pudimos cargar los cargos.");
+  await expect(page.locator("body")).not.toContainText("boom");
+  await page.getByTestId("billing-tab-reconciliation").click();
+  await expect(page.getByTestId("billing-reconciliation-empty")).toContainText("No hay pagos por conciliar");
 });

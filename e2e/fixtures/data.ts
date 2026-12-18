@@ -1,6 +1,6 @@
 // e2e/fixtures/data.ts — datos de ejemplo de la especificación de Diseño (Sprint 3), tipados contra el contrato
 // real del frontend: si el contrato cambia, `tsc` falla aquí.
-import type { AccountStatement, ChargeDto, PaymentDto, PaymentInfo, StatementSummary } from "../../lib/types/api";
+import type { AccountStatement, BillingSummary, ChargeDto, PaymentDto, PaymentInfo, StatementSummary } from "../../lib/types/api";
 
 export const ORG = "000000000000000000000a01";
 export const BOARD = "000000000000000000000b01";
@@ -60,3 +60,21 @@ export const announcements = [
   { id: "a1", title: "Corte de agua el sábado", createdAt: "2026-12-14T15:00:00Z" },
   { id: "a2", title: "Asamblea ordinaria", createdAt: "2026-12-10T15:00:00Z" },
 ];
+
+/** S5-02 (S3-08): resumen de cobranza del panel del administrador. */
+export const BOARD2 = "000000000000000000000b02";
+export const boards = [
+  { id: BOARD, orgId: ORG, name: "Torres del Sol", status: "ACTIVE", supervisorName: "Ana López" },
+  { id: BOARD2, orgId: ORG, name: "Arboledas", status: "ACTIVE" },
+];
+export function billingSummary(over: Partial<BillingSummary> = {}): BillingSummary {
+  return {
+    period: "2026-12", collected: "86400.00", collectedPrevious: "80000.00", outstanding: "21600.00", unitsWithBalance: 12,
+    delinquencyRate: 18.4, pendingReconciliation: { count: 3, amount: "5400.00" },
+    byBoard: [
+      { boardId: BOARD, units: 40, collectionRate: 72.5, delinquentUnits: 8, pendingPayments: 3 },
+      { boardId: BOARD2, units: 20, collectionRate: 95, delinquentUnits: 1, pendingPayments: 0 },
+    ],
+    ...over,
+  };
+}

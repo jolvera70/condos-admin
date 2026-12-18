@@ -4,7 +4,7 @@
  */
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Platform, Pressable, Text, TextStyle, View, ViewStyle } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextStyle, View, ViewStyle } from "react-native";
 import { chargeStatusLabel, formatMoney, reconciliationLabel } from "../format";
 import { FeedbackTone, chargeStatus, color, layout, radius, reconciliationStatus, shadow, space, type } from "../tokens";
 import { webFocus } from "./Button";
@@ -204,13 +204,16 @@ export function Tabs<T extends string>({ value, onChange, items }: {
   value: T; onChange: (v: T) => void; items: { value: T; label: string; count?: number; testID?: string }[];
 }) {
   return (
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: space[1], borderBottomWidth: 1, borderBottomColor: color.border.subtle }}>
+    // S5-REV-01: en pantallas angostas las pestañas se desplazan en horizontal en lugar de cortarse.
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: color.border.subtle }}
+      contentContainerStyle={{ flexGrow: 1 }}>
+    <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: space[1] }}>
       {items.map((it) => {
         const active = it.value === value;
         return (
           <Pressable key={it.value} testID={it.testID} onPress={() => onChange(it.value)} accessibilityRole="tab"
             accessibilityState={{ selected: active }} aria-selected={active}
-            style={(s: any) => [{ minHeight: layout.minTouch, paddingHorizontal: space[4], justifyContent: "center", borderBottomWidth: 2, borderBottomColor: active ? color.action.primary : "transparent", marginBottom: -1 }, webFocus(!!s.focused)]}>
+            style={(s: any) => [{ minHeight: layout.minTouch, paddingHorizontal: space[4], justifyContent: "center", flexShrink: 0, borderBottomWidth: 2, borderBottomColor: active ? color.action.primary : "transparent", marginBottom: -1 }, webFocus(!!s.focused)]}>
             <Text style={[type.label, { color: active ? color.action.primary : color.text.secondary }]}>
               {it.label}{typeof it.count === "number" ? ` (${it.count})` : ""}
             </Text>
@@ -218,6 +221,7 @@ export function Tabs<T extends string>({ value, onChange, items }: {
         );
       })}
     </View>
+    </ScrollView>
   );
 }
 
