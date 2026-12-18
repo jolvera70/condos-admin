@@ -55,3 +55,18 @@ test("QA-S3-06g: el CSV se pide con Authorization y sin token en la URL", async 
   expect(seen[0].auth).toMatch(/^Bearer /);
   expect(seen[0].url).not.toMatch(/token=|jwt=|access_token=/i);
 });
+
+test("S6-02 (ARQ-40): pago rechazado → 'Rechazado' + 'Motivo: …' en texto plano, sin datos del staff, DoD visual", async ({ page }) => {
+  const rejected = { ...d.payments[2], rejectionReason: "El monto no coincide <b>con</b> la transferencia" };
+  await mockApi(page, condominoApi({
+    "/billing/account-statement": { body: d.statement(d.summary, d.charges, [d.payments[0], rejected]) },
+  }));
+  await page.goto("/mis-pagos");
+  await page.getByRole("tab", { name: /^Pagos \(/ }).click();
+  const reason = page.getByTestId("payment-rejection-reason");
+  await expect(reason).toHaveCount(1);
+  await expect(reason).toHaveText("Motivo: El monto no coincide <b>con</b> la transferencia");
+  expect(await reason.locator("b").count()).toBe(0); // no se interpreta como HTML
+  await expect(page.getByText("Rechazado")).toBeVisible();
+  await assertDodVisual(page);
+});

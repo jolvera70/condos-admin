@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Text, useWindowDimensions, View } from "react-native";
 import Head from "expo-router/head";
 import { BASE, apiAuth } from "../../lib/api";
+import { rejectionText } from "../../lib/billingStats";
 import { pickSelectedUnit, useMyUnits, useSelectedUnitStore } from "../../lib/condomino";
 import { useApp } from "../../lib/store";
 import type { AccountStatement, ChargeDto, PaymentDto } from "../../lib/types/api";
@@ -297,6 +298,12 @@ export default function EstadoDeCuenta() {
               subtitle={`Reportado el ${formatDate(p.reportedAt ?? p.createdAt)}`}
               trailing={<MoneyText amount={p.amount} />}
               trailingSub={<ReconciliationBadge status={p.reconciliationStatus} />}
+              footer={rejectionText(p) ? (
+                // S6-02 (ARQ-40): motivo del rechazo como texto plano (Text de RN no interpreta HTML).
+                <Text testID="payment-rejection-reason" style={[type.caption, { color: color.text.secondary, marginTop: space[1] }]}>
+                  {rejectionText(p)}
+                </Text>
+              ) : undefined}
             />
           ))
         )}
