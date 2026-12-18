@@ -6,3 +6,5 @@ app/(company)/board-payment-info.tsx
 components/SidebarShell.tsx
 components/PayInstructions.tsx
 components/PaymentInfoChangesBanner.tsx
+# S4-03 (ARQ-29): cobranza del administrador (botón deshabilitado ≥ 3:1, texto ≥ 12 px)
+app/(company)/board-billing.tsx
