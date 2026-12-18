@@ -184,6 +184,14 @@ test("S5-03 (ARQ-37): a 390 px no hay desborde horizontal en ninguna pestaña; D
     await expect(page.getByTestId(`billing-tab-${t}`)).toHaveAttribute("aria-selected", "true");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, `desborde en ${t}`).toBeLessThanOrEqual(0);
+    // S5-REV-01: la pestaña activa se ve completa (no recortada) dentro de 390 px.
+    const tab = page.getByTestId(`billing-tab-${t}`);
+    const box = await tab.boundingBox();
+    expect(box, `caja de ${t}`).not.toBeNull();
+    expect(box!.x, `pestaña ${t} empieza dentro`).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width, `pestaña ${t} termina dentro`).toBeLessThanOrEqual(390 + 1);
+    const clipped = await tab.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+    expect(clipped, `texto de ${t} recortado`).toBe(false);
   }
   await page.getByTestId("billing-tab-reconciliation").click();
   await assertDodVisual(page);
