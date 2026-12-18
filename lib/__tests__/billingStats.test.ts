@@ -1,6 +1,6 @@
 import {
   boardToReconcile, collectedDelta, currentPeriod, formatPercent, isDelinquencyHigh, joinBoards, periodLabel,
-  periodMonth, shiftPeriod,
+  periodMonth, rejectionText, shiftPeriod,
 } from "../billingStats";
 
 describe("S5-02 billingStats", () => {
@@ -45,5 +45,19 @@ describe("S5-02 billingStats", () => {
     expect(rows[1]).toMatchObject({ units: 10, collectionRate: 70, delinquentUnits: 2, delinquentHigh: true, pendingPayments: 3 });
     expect(boardToReconcile(rows)?.id).toBe("b2");
     expect(boardToReconcile([rows[0]])).toBeNull();
+  });
+});
+
+describe("S6-02 rejectionText", () => {
+  test("rechazado con motivo → 'Motivo: …' recortado", () => {
+    expect(rejectionText({ reconciliationStatus: "REJECTED", rejectionReason: "  El monto no coincide " })).toBe("Motivo: El monto no coincide");
+  });
+  test("sin motivo, vacío o no rechazado → null", () => {
+    expect(rejectionText({ reconciliationStatus: "REJECTED", rejectionReason: null })).toBeNull();
+    expect(rejectionText({ reconciliationStatus: "REJECTED", rejectionReason: "   " })).toBeNull();
+    expect(rejectionText({ reconciliationStatus: "RECONCILED", rejectionReason: "x" })).toBeNull();
+  });
+  test("HTML se muestra como texto, no se interpreta", () => {
+    expect(rejectionText({ reconciliationStatus: "REJECTED", rejectionReason: "<b>x</b>" })).toBe("Motivo: <b>x</b>");
   });
 });

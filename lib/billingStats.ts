@@ -1,7 +1,7 @@
 // lib/billingStats.ts
 // S5-02 (S3-08): lógica pura del panel del administrador (periodos, delta vs. mes anterior, unión de condominios
 // con el resumen de cobranza). Sin React, para probarla con Jest.
-import type { BillingSummary, BoardSummaryDto } from "./types/api";
+import type { BillingSummary, BoardSummaryDto, PaymentDto } from "./types/api";
 import { toNumber } from "../theme/format";
 
 const MONTHS = [
@@ -92,4 +92,10 @@ export function boardToReconcile(rows: BoardRowVm[]): BoardRowVm | null {
   const withPending = rows.filter((r) => r.pendingPayments > 0);
   if (withPending.length === 0) return null;
   return withPending.reduce((a, b) => (b.pendingPayments > a.pendingPayments ? b : a));
+}
+
+/** S6-02 (ARQ-40): "Motivo: …" solo para pagos rechazados con motivo (texto plano; null si no aplica). */
+export function rejectionText(p: Pick<PaymentDto, "reconciliationStatus" | "rejectionReason">): string | null {
+  const r = p.reconciliationStatus === "REJECTED" ? (p.rejectionReason ?? "").trim() : "";
+  return r ? `Motivo: ${r}` : null;
 }
