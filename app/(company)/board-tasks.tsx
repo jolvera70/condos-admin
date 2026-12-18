@@ -2,11 +2,12 @@
 // Registro del trabajo hecho en el condominio: KPIs de avance, pestañas, búsqueda, crear/editar y detalle con
 // evidencia antes/después. El detalle vive en la misma ruta con `taskId` (router.setParams) para que el botón
 // atrás y la miga regresen a la lista. Todo de @/theme.
-import { createTask, listBoardTasks, listPeople, onlyStaff, type StaffUser, type TaskDto } from "@/components/tasks/api";
+import { createTask, listBoardTasks, onlyStaff, type TaskDto } from "@/components/tasks/api";
 import { filterTab, matchesQuery, sortForTab, taskKpis, type AdminTab } from "@/components/tasks/logic";
 import { TaskDetail } from "@/components/tasks/TaskDetail";
 import { AssigneeText, DueBadge, TaskCard } from "@/components/tasks/TaskBits";
 import { TaskFormDialog } from "@/components/tasks/TaskFormDialog";
+import { useTaskPeople } from "@/components/tasks/usePeople";
 import { apiAuth } from "@/lib/api";
 import { useApp } from "@/lib/store";
 import {
@@ -32,7 +33,7 @@ export default function BoardTasksScreen() {
   const [boardName, setBoardName] = useState(params.boardName ? String(params.boardName) : "");
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [state, setState] = useState<"loading" | "error" | "ok">("loading");
-  const [staff, setStaff] = useState<StaffUser[]>([]);
+  const { people: staff, userName, assigneeName } = useTaskPeople(orgId);
   const [tab, setTab] = useState<AdminTab>("active");
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
@@ -51,23 +52,11 @@ export default function BoardTasksScreen() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (!orgId) return;
-    listPeople(orgId).then(setStaff).catch((e) => { console.error("No se pudo cargar el personal", e); setStaff([]); });
-  }, [orgId]);
-  useEffect(() => {
     if (boardName || !boardId) return;
     apiAuth(`/board/boards/${encodeURIComponent(boardId)}`, "GET")
       .then((b: any) => setBoardName(String(b?.name ?? "")))
       .catch((e) => console.error("No se pudo cargar el condominio", e));
   }, [boardId, boardName]);
-
-  const nameById = useMemo(() => new Map(staff.map((u) => [u.id, u.name] as const)), [staff]);
-  const userName = useCallback((id?: string | null) => {
-    if (!id) return "la administración";
-    if (id === me?.id) return (me as any)?.name || nameById.get(id) || "Tú";
-    return nameById.get(id) ?? "Usuario sin nombre";
-  }, [nameById, me]);
-  const assigneeName = (id?: string | null) => (id ? (nameById.get(id) ?? (id === me?.id ? (me as any)?.name || "Tú" : "Usuario sin nombre")) : "");
 
   const now = new Date();
   const kpis = useMemo(() => taskKpis(tasks, now), [tasks]); // eslint-disable-line react-hooks/exhaustive-deps

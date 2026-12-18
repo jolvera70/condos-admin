@@ -85,6 +85,25 @@ export async function listMyTasks(orgId: string): Promise<TaskDto[]> {
   return list<TaskDto>(await apiAuth(`/board/tasks?orgId=${enc(orgId)}&assigneeId=me&page=0&size=200`, "GET"));
 }
 
+export type TaskPage = { content: TaskDto[]; totalElements: number; last: boolean };
+
+/** TAREAS-ORG: todas las tareas de la org (ADMINISTRADOR / SUPERVISOR; el supervisor solo recibe sus condominios). */
+export async function listOrgTasks(orgId: string, f: {
+  boardId?: string; assigneeId?: string; unassigned?: boolean; status?: string[]; overdue?: boolean; q?: string;
+  page?: number; size?: number; sortBy?: string; dir?: "ASC" | "DESC";
+}): Promise<TaskPage> {
+  const p = new URLSearchParams({ orgId, page: String(f.page ?? 0), size: String(f.size ?? 50), sortBy: f.sortBy ?? "createdAt", dir: f.dir ?? "DESC" });
+  if (f.boardId) p.set("boardId", f.boardId);
+  if (f.unassigned) p.set("unassigned", "true");
+  else if (f.assigneeId) p.set("assigneeId", f.assigneeId);
+  if (f.overdue) p.set("overdue", "true");
+  else if (f.status?.length) p.set("status", f.status.join(","));
+  if (f.q?.trim()) p.set("q", f.q.trim());
+  const raw: any = await apiAuth(`/board/tasks/org?${p.toString()}`, "GET");
+  const content = list<TaskDto>(raw);
+  return { content, totalElements: Number(raw?.totalElements ?? content.length), last: raw?.last ?? true };
+}
+
 export async function getTask(id: string): Promise<TaskDto> {
   return (await apiAuth(`/board/tasks/${enc(id)}`, "GET")) as TaskDto;
 }
