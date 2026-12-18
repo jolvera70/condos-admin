@@ -1,5 +1,5 @@
 // app/(company)/board-billing.tsx
-import { ChargeStatusBadge, ReconciliationBadge, paymentMethodLabel } from "@/theme";
+import { ChargeStatusBadge, ReconciliationBadge, color, paymentMethodLabel } from "@/theme";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
@@ -24,19 +24,22 @@ const condosLogo = require("../../assets/images/iconCondos.png");
 
 import * as XLSX from "xlsx";
 
-/* ========= Tema (igual que board-units.tsx) ========= */
+/* ========= Tema =========
+ * S4-03 (ARQ-29, bug P1): los colores salen de @/theme (antes, literales de la paleta vieja: el botón
+ * deshabilitado "Generar cargos" quedaba en 1.08:1 y el texto atenuado en 3.5:1). Mismos nombres para no tocar
+ * el resto del layout. */
 const ui = {
-  bg: "#FBF1E1",
-  bgSoft: "#FFFFFF",
-  card: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  danger: "#DC2626",
-  success: "#16A34A",
+  bg: color.bg.page,
+  bgSoft: color.bg.surface,
+  card: color.bg.surface,
+  border: color.border.subtle,
+  borderSoft: color.bg.sunken,
+  primary: color.action.primary,
+  primarySoft: color.action.subtleBg,
+  text: color.text.primary,
+  textMuted: color.text.muted,
+  danger: color.feedback.error.fg,
+  success: color.feedback.success.fg,
 };
 
 type FeeFrequency = "MONTHLY" | "BIMONTHLY" | "QUARTERLY" | "ANNUAL";
@@ -96,9 +99,10 @@ function money(n?: number, currency = "MXN") {
   return n.toLocaleString("es-MX", { style: "currency", currency });
 }
 
-function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
+function SectionCard({ title, children, testID }: { title: string; children: React.ReactNode; testID?: string }) {
   return (
     <View
+      testID={testID}
       style={{
         borderWidth: 1,
         borderColor: ui.border,
@@ -120,30 +124,37 @@ function PillButton({
   onPress,
   disabled,
   tone = "primary",
+  testID,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   tone?: "primary" | "secondary" | "danger";
+  testID?: string;
 }) {
   const palette = {
-    primary: { bg: "#1D4ED8", fg: "#F9FAFB" },
-    secondary: { bg: ui.borderSoft, fg: ui.text },
-    danger: { bg: "#B91C1C", fg: "#F9FAFB" },
+    primary: { bg: color.action.primary, fg: color.text.onPrimary },
+    secondary: { bg: color.bg.sunken, fg: color.text.primary },
+    danger: { bg: color.action.danger, fg: color.text.onPrimary },
   }[tone];
+  // S4-03: deshabilitado con el estado del tema (cantera-500 sobre cantera-100 = 3.4:1), sin opacidad encima.
+  const bg = disabled ? color.action.disabledBg : palette.bg;
+  const fg = disabled ? color.action.disabledText : palette.fg;
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
       style={{
-        backgroundColor: disabled ? ui.borderSoft : palette.bg,
+        backgroundColor: bg,
         paddingVertical: 8,
         paddingHorizontal: 12,
         borderRadius: 999,
-        opacity: disabled ? 0.5 : 1,
       }}
     >
-      <Text style={{ color: palette.fg, fontSize: 12, fontWeight: "700" }}>{label}</Text>
+      <Text style={{ color: fg, fontSize: 12, fontWeight: "700" }}>{label}</Text>
     </Pressable>
   );
 }
@@ -153,9 +164,9 @@ function Input(props: React.ComponentProps<typeof TextInput>) {
     <TextInput
       placeholderTextColor={ui.textMuted}
       style={{
-        backgroundColor: ui.bg,
+        backgroundColor: color.bg.surface,
         borderWidth: 1,
-        borderColor: ui.border,
+        borderColor: color.border.control,
         borderRadius: 8,
         paddingHorizontal: 10,
         paddingVertical: 8,
@@ -168,11 +179,10 @@ function Input(props: React.ComponentProps<typeof TextInput>) {
 }
 
 function StatusPill({ label, tone }: { label: string; tone: "ok" | "warn" | "bad" }) {
-  const color = tone === "ok" ? ui.success : tone === "warn" ? ui.primary : ui.danger;
-  const bg = tone === "ok" ? "rgba(74,222,128,0.12)" : tone === "warn" ? ui.primarySoft : "rgba(248,113,113,0.12)";
+  const fb = color.feedback[tone === "ok" ? "success" : tone === "warn" ? "warning" : "error"];
   return (
-    <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: bg }}>
-      <Text style={{ color, fontSize: 10, fontWeight: "800" }}>{label}</Text>
+    <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: fb.bg }}>
+      <Text style={{ color: fb.fg, fontSize: 12, fontWeight: "800" }}>{label}</Text>
     </View>
   );
 }
@@ -233,7 +243,7 @@ export default function BoardBillingScreen() {
         frequency: "MONTHLY" as FeeFrequency,
         dueDayOfPeriod: parseInt(schDueDay || "5", 10),
       });
-      setMsg("Cuota configurada ✅");
+      setMsg("Cuota configurada.");
       setShowCreateSchedule(false);
       setSchAmount("");
       await loadSchedules();
@@ -258,7 +268,7 @@ export default function BoardBillingScreen() {
         period,
       });
       const count = Array.isArray(created) ? created.length : 0;
-      setMsg(`Se generaron ${count} cargo(s) para ${period} ✅`);
+      setMsg(`Se generaron ${count} cargo(s) para ${period}.`);
       if (selectedUnitId) await loadStatement(selectedUnitId);
     } catch (e: any) {
       setMsg(e.message ?? String(e));
@@ -333,7 +343,7 @@ export default function BoardBillingScreen() {
       if (!uploaded) return; // canceló el picker
       setReceiptFileId(uploaded.fileId);
       setReceiptFileName(uploaded.fileName);
-      setMsg("Comprobante adjuntado ✅");
+      setMsg("Comprobante adjuntado.");
     } catch (e: any) {
       setMsg("Error subiendo comprobante: " + (e.message ?? String(e)));
     } finally {
@@ -370,7 +380,7 @@ export default function BoardBillingScreen() {
       const okCount = Array.isArray(results) ? results.filter((r: any) => r.status === "OK").length : 0;
       const errCount = Array.isArray(results) ? results.filter((r: any) => r.status === "ERROR").length : 0;
       setMsg(
-        `${okCount} pago(s) ${approve ? "conciliado(s)" : "rechazado(s)"} ✅` +
+        `${okCount} pago(s) ${approve ? "conciliado(s)" : "rechazado(s)"}.` +
           (errCount > 0 ? ` · ${errCount} con error` : "")
       );
       setSelectedPaymentIds([]);
@@ -493,7 +503,7 @@ export default function BoardBillingScreen() {
         method: payMethod,
         receiptFileId: receiptFileId ?? undefined,
       });
-      setMsg("Pago registrado ✅ (pendiente de conciliar)");
+      setMsg("Pago registrado (pendiente de conciliar).");
       setShowPayForm(false);
       setSelectedChargeIds([]);
       setPayAmount("");
@@ -508,7 +518,7 @@ export default function BoardBillingScreen() {
   const reconcile = async (paymentId: string, approve: boolean) => {
     try {
       await apiAuth(`/billing/payments/${paymentId}/reconcile`, "POST", { approve });
-      setMsg(approve ? "Pago conciliado ✅" : "Pago rechazado ❌");
+      setMsg(approve ? "Pago conciliado." : "Pago rechazado.");
       if (selectedUnitId) await loadStatement(selectedUnitId);
     } catch (e: any) {
       setMsg(e.message ?? String(e));
@@ -535,7 +545,7 @@ export default function BoardBillingScreen() {
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Pressable onPress={() => router.back()}>
+          <Pressable onPress={() => router.back()} accessibilityRole="link">
             <Text style={{ color: ui.primary, fontSize: 14, fontWeight: "700" }}>← Volver</Text>
           </Pressable>
           <Text style={{ color: ui.text, fontSize: 16, fontWeight: "800" }}>
@@ -581,7 +591,7 @@ export default function BoardBillingScreen() {
               >
                 <View>
                   <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }}>{s.name}</Text>
-                  <Text style={{ color: ui.textMuted, fontSize: 11 }}>
+                  <Text style={{ color: ui.textMuted, fontSize: 12 }}>
                     {s.frequency === "MONTHLY" ? "Mensual" : s.frequency} · vence día {s.dueDayOfPeriod}
                   </Text>
                 </View>
@@ -630,7 +640,7 @@ export default function BoardBillingScreen() {
 
         {/* ===== Generar cargos del mes ===== */}
         {canManage && (
-          <SectionCard title="Generar cargos del mes">
+          <SectionCard title="Generar cargos del mes" testID="billing-generate-section">
             <Text style={{ color: ui.textMuted, fontSize: 12 }}>
               Crea el cargo de este periodo para todas las unidades activas, con base en la(s)
               cuota(s) configurada(s) arriba. Si ya se generó, no duplica.
@@ -644,6 +654,7 @@ export default function BoardBillingScreen() {
               />
               <PillButton
                 label={generating ? "Generando..." : "Generar cargos"}
+                testID="billing-generate-btn"
                 onPress={generateCharges}
                 disabled={generating || schedules.length === 0}
               />
@@ -671,12 +682,12 @@ export default function BoardBillingScreen() {
                       Vista previa: {importRows.length} fila(s)
                     </Text>
                     {importRows.slice(0, 10).map((r, i) => (
-                      <Text key={i} style={{ color: ui.textMuted, fontSize: 11 }}>
+                      <Text key={i} style={{ color: ui.textMuted, fontSize: 12 }}>
                         {r.unitIdentifier} — {money(r.amount)} — {paymentMethodLabel(r.method)}
                       </Text>
                     ))}
                     {importRows.length > 10 && (
-                      <Text style={{ color: ui.textMuted, fontSize: 11 }}>
+                      <Text style={{ color: ui.textMuted, fontSize: 12 }}>
                         ... y {importRows.length - 10} más
                       </Text>
                     )}
@@ -709,15 +720,15 @@ export default function BoardBillingScreen() {
                         key={i}
                         style={{ flexDirection: "row", justifyContent: "space-between" }}
                       >
-                        <Text style={{ color: ui.textMuted, fontSize: 11 }}>{r.reference}</Text>
+                        <Text style={{ color: ui.textMuted, fontSize: 12 }}>{r.reference}</Text>
                         <Text
                           style={{
                             color: r.status === "OK" ? ui.success : ui.danger,
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: "700",
                           }}
                         >
-                          {r.status === "OK" ? "✅ " + r.message : "❌ " + r.message}
+                          {r.status === "OK" ? "Aplicado: " + r.message : "Error: " + r.message}
                         </Text>
                       </View>
                     ))}
@@ -734,6 +745,8 @@ export default function BoardBillingScreen() {
             {units.map((u) => (
               <Pressable
                 key={u.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedUnitId === u.id }}
                 onPress={() => setSelectedUnitId(u.id)}
                 style={{
                   paddingHorizontal: 10,
@@ -781,19 +794,19 @@ export default function BoardBillingScreen() {
                     }}
                   >
                     <View>
-                      <Text style={{ color: ui.textMuted, fontSize: 10 }}>CARGADO</Text>
+                      <Text style={{ color: ui.textMuted, fontSize: 12 }}>CARGADO</Text>
                       <Text style={{ color: ui.text, fontWeight: "700" }}>
                         {money(statement.totalCharged)}
                       </Text>
                     </View>
                     <View>
-                      <Text style={{ color: ui.textMuted, fontSize: 10 }}>PAGADO</Text>
+                      <Text style={{ color: ui.textMuted, fontSize: 12 }}>PAGADO</Text>
                       <Text style={{ color: ui.success, fontWeight: "700" }}>
                         {money(statement.totalPaid)}
                       </Text>
                     </View>
                     <View>
-                      <Text style={{ color: ui.textMuted, fontSize: 10 }}>SALDO</Text>
+                      <Text style={{ color: ui.textMuted, fontSize: 12 }}>SALDO</Text>
                       <Text
                         style={{
                           color: statement.balance > 0 ? ui.danger : ui.success,
@@ -805,7 +818,7 @@ export default function BoardBillingScreen() {
                     </View>
                     {!!statement.creditBalance && statement.creditBalance > 0 && (
                       <View>
-                        <Text style={{ color: ui.textMuted, fontSize: 10 }}>A FAVOR</Text>
+                        <Text style={{ color: ui.textMuted, fontSize: 12 }}>A FAVOR</Text>
                         <Text style={{ color: ui.success, fontWeight: "800" }}>
                           {money(statement.creditBalance)}
                         </Text>
@@ -824,6 +837,8 @@ export default function BoardBillingScreen() {
                     {statement.charges.map((c) => (
                       <Pressable
                         key={c.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedChargeIds.includes(c.id) }}
                         onPress={() => canManage && c.status !== "PAID" && toggleCharge(c.id)}
                         style={{
                           flexDirection: "row",
@@ -841,7 +856,7 @@ export default function BoardBillingScreen() {
                           <Text style={{ color: ui.text, fontSize: 12 }}>
                             {c.concept} {c.period ? `(${c.period})` : ""}
                           </Text>
-                          <Text style={{ color: ui.textMuted, fontSize: 10 }}>
+                          <Text style={{ color: ui.textMuted, fontSize: 12 }}>
                             {c.type === "EXTRAORDINARY" ? "Extraordinaria" : "Regular"}
                             {c.status === "PARTIALLY_PAID" ? ` · pagado ${money(c.paidAmount)}` : ""}
                           </Text>
@@ -875,7 +890,7 @@ export default function BoardBillingScreen() {
                             borderColor: ui.border,
                           }}
                         >
-                          <Text style={{ color: ui.textMuted, fontSize: 11 }}>
+                          <Text style={{ color: ui.textMuted, fontSize: 12 }}>
                             Cargos seleccionados: {selectedChargeIds.length || "ninguno (toca uno arriba)"}
                           </Text>
                           <Input
@@ -899,8 +914,8 @@ export default function BoardBillingScreen() {
                               disabled={uploadingReceipt}
                             />
                             {receiptFileName && (
-                              <Text style={{ color: ui.success, fontSize: 11 }} numberOfLines={1}>
-                                📎 {receiptFileName}
+                              <Text style={{ color: ui.success, fontSize: 12 }} numberOfLines={1}>
+                                Adjunto: {receiptFileName}
                               </Text>
                             )}
                           </View>
@@ -909,6 +924,9 @@ export default function BoardBillingScreen() {
                             {(["TRANSFER", "CARD", "CASH", "OTHER"] as PaymentMethod[]).map((m) => (
                               <Pressable
                                 key={m}
+                                testID={`billing-method-${m}`}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: payMethod === m }}
                                 onPress={() => setPayMethod(m)}
                                 style={{
                                   paddingHorizontal: 10,
@@ -921,7 +939,7 @@ export default function BoardBillingScreen() {
                                 <Text
                                   style={{
                                     color: payMethod === m ? ui.primary : ui.textMuted,
-                                    fontSize: 11,
+                                    fontSize: 12,
                                   }}
                                 >
                                   {paymentMethodLabel(m)}
@@ -982,7 +1000,7 @@ export default function BoardBillingScreen() {
                           backgroundColor: ui.primarySoft,
                         }}
                       >
-                        <Text style={{ color: ui.primary, fontSize: 11, fontWeight: "700" }}>
+                        <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>
                           {selectedPaymentIds.length} seleccionado(s)
                         </Text>
                         <PillButton
@@ -1010,6 +1028,7 @@ export default function BoardBillingScreen() {
                     {statement.payments.map((p) => (
                       <Pressable
                         key={p.id}
+                        accessibilityRole="button"
                         onPress={() =>
                           canReconcile &&
                           p.reconciliationStatus === "PENDING" &&
@@ -1033,7 +1052,7 @@ export default function BoardBillingScreen() {
                           <Text style={{ color: ui.text, fontSize: 12 }}>
                             {money(p.amount)} · {paymentMethodLabel(p.method)}
                           </Text>
-                          <Text style={{ color: ui.textMuted, fontSize: 10 }}>
+                          <Text style={{ color: ui.textMuted, fontSize: 12 }}>
                             cubre {p.chargeIds.length} cargo(s)
                           </Text>
                         </View>
