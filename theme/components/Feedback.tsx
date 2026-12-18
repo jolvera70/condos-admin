@@ -117,14 +117,22 @@ export function Dialog({ visible, title, children, onClose, primary, secondary, 
 
 /* ---------------- Menu (popover de cuenta) ---------------- */
 export type MenuItem = { label: string; onPress: () => void; icon?: keyof typeof Ionicons.glyphMap; tone?: "default" | "danger"; testID?: string };
-export function Menu({ visible, onClose, header, items, testID, anchor = "top-right" }: {
+export function Menu({ visible, onClose, header, items, testID, anchor = "top-right", at }: {
   visible: boolean; onClose: () => void; header?: React.ReactNode; items: MenuItem[]; testID?: string;
-  anchor?: "top-right" | "top-left" | "bottom-left";
+  /** S8-01: "sheet" = hoja inferior a todo lo ancho (móvil). */
+  anchor?: "top-right" | "top-left" | "bottom-left" | "sheet";
+  /** S8-01: popover anclado a un botón (coordenadas de ventana); tiene prioridad sobre `anchor`. */
+  at?: { top: number; left: number };
 }) {
-  const pos = anchor === "top-right" ? { top: 60, right: space[3] } : anchor === "top-left" ? { top: 112, left: space[3] } : { bottom: 76, left: space[3] };
+  const pos = at ? { top: at.top, left: at.left }
+    : anchor === "sheet" ? { bottom: 0, left: 0, right: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: space[4] }
+      : anchor === "top-right" ? { top: 60, right: space[3] } : anchor === "top-left" ? { top: 112, left: space[3] } : { bottom: 76, left: space[3] };
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityRole="button" accessibilityLabel="Cerrar menú">
+      <View style={{ flex: 1 }}>
+        {/* S8-01: el fondo que cierra es HERMANO del menú (no lo envuelve): sin controles anidados (axe nested-interactive). */}
+        <Pressable style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} onPress={onClose}
+          accessibilityRole="button" accessibilityLabel="Cerrar menú" />
         <View testID={testID} accessibilityRole={"menu" as any}
           style={[{ position: "absolute", ...pos, minWidth: 232, backgroundColor: color.bg.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: color.border.subtle, paddingVertical: space[2] }, floating("md")]}>
           {header ? <View style={{ paddingHorizontal: space[4], paddingVertical: space[2], borderBottomWidth: 1, borderBottomColor: color.border.subtle, marginBottom: space[1] }}>{header}</View> : null}
@@ -136,7 +144,7 @@ export function Menu({ visible, onClose, header, items, testID, anchor = "top-ri
             </Pressable>
           ))}
         </View>
-      </Pressable>
+      </View>
     </Modal>
   );
 }

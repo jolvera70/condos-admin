@@ -9,8 +9,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Text, useWindowDimensions, View } from "react-native";
 import { CommentBox, TaskTimeline } from "./Activity";
 import {
-  changeTaskStatus, getTask, listAttachments, listComments, postComment, updateTask,
-  type AttachmentDto, type CommentDto, type StaffUser, type TaskDto,
+  changeTaskStatus, getTask, listAttachments, listComments, listTaskEvents, postComment, updateTask,
+  type AttachmentDto, type CommentDto, type StaffUser, type TaskDto, type TaskEventDto,
 } from "./api";
 import { BeforeAfter, EvidenceGallery, useEvidenceUpload, type Group } from "./Evidence";
 import { DueBadge } from "./TaskBits";
@@ -32,6 +32,7 @@ export function TaskDetail({ taskId, mode, orgId, boardName, staff = [], userNam
   const [task, setTask] = useState<Load<TaskDto | null>>({ state: "loading", data: null });
   const [evidence, setEvidence] = useState<Load<AttachmentDto[]>>({ state: "loading", data: [] });
   const [comments, setComments] = useState<Load<CommentDto[]>>({ state: "loading", data: [] });
+  const [movements, setMovements] = useState<Load<TaskEventDto[]>>({ state: "loading", data: [] });
   const [confirm, setConfirm] = useState<null | "done" | "cancel" | "reopen" | "finish" | "finish-no-photo">(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -60,11 +61,25 @@ export function TaskDetail({ taskId, mode, orgId, boardName, staff = [], userNam
     catch (e) { console.error("No se pudo cargar la actividad", e); setComments({ state: "error", data: [] }); }
   }, [boardId, taskId]);
 
+  // S8-01: bitácora de evidencia; si falla, el resto de la actividad se ve igual.
+  const loadMovements = useCallback(async () => {
+    if (!boardId) return;
+    try { setMovements({ state: "ok", data: await listTaskEvents(boardId, taskId) }); }
+    catch (e) { console.error("No se pudo cargar la bitácora de la tarea", e); setMovements({ state: "error", data: [] }); }
+  }, [boardId, taskId]);
+
   useEffect(() => { loadTask(); }, [loadTask]);
-  useEffect(() => { loadEvidence(); loadComments(); }, [loadEvidence, loadComments]);
+  useEffect(() => { loadEvidence(); loadComments(); loadMovements(); }, [loadEvidence, loadComments, loadMovements]);
 
   const onUploaded = useCallback((a: AttachmentDto) => setEvidence((x) => ({ state: "ok", data: [a, ...x.data] })), []);
-  const upload = useEvidenceUpload({ orgId, boardId, taskId, onUploaded });
+  const onReplaced = useCallback((oldId: string, removed: boolean) => {
+    if (!removed) return;
+    setEvidence((x) => ({ ...x, data: x.data.filter((a) => a.id !== oldId) }));
+    void loadMovements();
+  }, [loadMovements]);
+  const upload = useEvidenceUpload({ orgId, boardId, taskId, onUploaded, onReplaced });
+  const setEvidenceItems = useCallback((fn: (xs: AttachmentDto[]) => AttachmentDto[]) =>
+    setEvidence((x) => ({ ...x, data: fn(x.data) })), []);
 
   const setStatus = async (next: "OPEN" | "IN_PROGRESS" | "DONE" | "CANCELED", okMsg: string) => {
     setBusy(true);
@@ -169,7 +184,8 @@ export function TaskDetail({ taskId, mode, orgId, boardName, staff = [], userNam
       </Card>
       <Card title="Evidencia">
         <EvidenceGallery items={evidence.data} loading={evidence.state === "loading"} error={evidence.state === "error"} onRetry={loadEvidence}
-          canUpload={!readOnly} pending={upload.pending} onAdd={upload.add} onRetryUpload={upload.retry} userName={userName} addRefs={addRefs} />
+          canUpload={!readOnly} pending={upload.pending} onAdd={upload.add} onRetryUpload={upload.retry} userName={userName} addRefs={addRefs}
+          actions={{ boardId, taskId, taskStatus: status, setItems: setEvidenceItems, reload: loadEvidence, onEvent: loadMovements }} />
       </Card>
       <Card title="Actividad">
         {!readOnly ? <CommentBox onSubmit={async (text) => {
@@ -178,7 +194,8 @@ export function TaskDetail({ taskId, mode, orgId, boardName, staff = [], userNam
         }} /> : null}
         {comments.state === "loading" ? <LoadingState rows={2} />
           : comments.state === "error" ? <ErrorState compact testID="task-activity-error" message="No pudimos cargar la actividad." onRetry={loadComments} />
-            : <TaskTimeline task={t} comments={comments.data} evidence={evidence.data} userName={userName} />}
+            : <TaskTimeline task={t} comments={comments.data} evidence={evidence.data} userName={userName}
+              movements={movements.data} movementsError={movements.state === "error"} />}
       </Card>
     </View>
   );

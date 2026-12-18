@@ -24,3 +24,8 @@ components/tasks/TaskDetail.tsx
 components/tasks/api.ts
 components/tasks/logic.ts
 theme/components/Form.tsx
+# S8-03: reporte de trabajo para el comité
+app/(company)/board-report.tsx
+components/reports/WorkReportCard.tsx
+lib/download.ts
+lib/workReport.ts

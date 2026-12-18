@@ -40,6 +40,24 @@ export type AttachmentDto = {
   createdBy?: string | null;
   /** BE-2: null = "Otros archivos". */
   phase?: EvidencePhase | null;
+  /** S8-01 (BE-8.3): qué puede hacer el usuario actual; lo calcula el servidor (el FE no duplica reglas). */
+  permissions?: { remove: boolean; reasonRequired: boolean; changePhase: boolean } | null;
+};
+
+/** S8-01 (BE-8.4): movimiento de evidencia en la bitácora de la tarea. */
+export type TaskEventDto = {
+  id: string;
+  type: "EVIDENCE_REMOVED" | "EVIDENCE_PHASE_CHANGED" | (string & {});
+  at: string;
+  actorId?: string | null;
+  /** Nombre para mostrar resuelto por el servidor (nunca correo ni id). */
+  actorName?: string | null;
+  attachmentId?: string | null;
+  phase?: EvidencePhase | null;
+  fromPhase?: EvidencePhase | null;
+  toPhase?: EvidencePhase | null;
+  reason?: string | null;
+  byAuthor?: boolean;
 };
 
 export type CommentDto = {
@@ -102,6 +120,30 @@ export async function listComments(boardId: string, taskId: string): Promise<Com
 /** BE-3: el autor lo pone el servidor desde el JWT; el body solo lleva el texto. */
 export async function postComment(boardId: string, taskId: string, text: string): Promise<CommentDto> {
   return (await apiAuth(`/board/${enc(boardId)}/tasks/${enc(taskId)}/comments`, "POST", { text })) as CommentDto;
+}
+
+/* ------------------- S8-01: quitar / mover evidencia y bitácora ------------------- */
+
+/** BE-8.1: retira la evidencia (borrado lógico). Sin motivo si la quita su autor con la tarea abierta. */
+export async function removeAttachment(boardId: string, taskId: string, attachmentId: string, reason?: string): Promise<void> {
+  await apiAuth(`/board/${enc(boardId)}/tasks/${enc(taskId)}/attachments/${enc(attachmentId)}/remove`, "POST",
+    reason ? { reason } : {});
+}
+
+/** BE-8.2: mueve una foto entre Antes y Después. */
+export async function changeAttachmentPhase(boardId: string, taskId: string, attachmentId: string, phase: EvidencePhase): Promise<AttachmentDto> {
+  return (await apiAuth(`/board/${enc(boardId)}/tasks/${enc(taskId)}/attachments/${enc(attachmentId)}`, "PATCH", { phase })) as AttachmentDto;
+}
+
+export async function listTaskEvents(boardId: string, taskId: string): Promise<TaskEventDto[]> {
+  return list<TaskEventDto>(await apiAuth(`/board/${enc(boardId)}/tasks/${enc(taskId)}/events`, "GET"));
+}
+
+/** Código de negocio de un error de board-api ({code} en el cuerpo) o el estado HTTP. */
+export function errorInfo(e: any): { status?: number; code?: string } {
+  let code: string | undefined;
+  try { code = JSON.parse(String(e?.message ?? ""))?.code; } catch { code = undefined; }
+  return { status: typeof e?.status === "number" ? e.status : undefined, code };
 }
 
 /* ------------------- subida (la de (ops)/tasks.tsx, S2-04) ------------------- */
