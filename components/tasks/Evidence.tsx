@@ -460,10 +460,12 @@ function shortName(a: AttachmentDto): string {
 
 /* ------------------------------ visor ------------------------------ */
 
-export function EvidenceViewer({ items, index, visible, onClose, userName, onMove, onRemove }: {
+export function EvidenceViewer({ items, index, visible, onClose, userName, onMove, onRemove, captionFor }: {
   items: AttachmentDto[]; index: number; visible: boolean; onClose: () => void; userName: (id?: string | null) => string;
   /** S8-01: acciones del visor (solo si la evidencia actual las permite). */
   onMove?: (a: AttachmentDto) => void; onRemove?: (a: AttachmentDto) => void;
+  /** S8-03: pie propio (p. ej. el reporte, que no trae autor ni fecha de cada foto). */
+  captionFor?: (a: AttachmentDto) => string;
 }) {
   const [i, setI] = useState(index);
   useEffect(() => { setI(index); }, [index, visible]);
@@ -480,7 +482,7 @@ export function EvidenceViewer({ items, index, visible, onClose, userName, onMov
   const a = items[Math.min(i, items.length - 1)];
   if (!visible || !a) return null;
   const phase = a.phase === "BEFORE" ? "Antes" : a.phase === "AFTER" ? "Después" : "Archivo";
-  const caption = `${phase} · ${userName(a.createdBy)} · ${formatDateTime(a.createdAt)}`;
+  const caption = captionFor ? captionFor(a) : `${phase} · ${userName(a.createdBy)} · ${formatDateTime(a.createdAt)}`;
   const canMove = !!onMove && !!a.permissions?.changePhase && isImage(a);
   const canRemove = !!onRemove && !!a.permissions?.remove;
   return (

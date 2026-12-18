@@ -1,8 +1,9 @@
+import { WorkReportCard } from "@/components/reports/WorkReportCard";
 import { apiAuth } from "@/lib/api";
+import { downloadAuthed } from "@/lib/download";
+import { Button, useToast } from "@/theme";
 import { useApp } from "@/lib/store";
-import * as FileSystem from "expo-file-system";
 import { useRouter } from "expo-router";
-import * as Sharing from "expo-sharing";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -92,6 +93,8 @@ const C = {
 export default function ReportsCompany() {
   const router = useRouter();
   const { me, logout } = useApp();
+  const toast = useToast();
+  const [csvBusy, setCsvBusy] = useState(false); // S8-03 (ARQ-25)
   const { width } = useWindowDimensions();
   const isTablet = width >= 768 && width < 1024;
   const isDesktop = width >= 1024;
@@ -409,34 +412,18 @@ export default function ReportsCompany() {
   }, [orgId, dateFrom, dateTo]);
 
   // ---- Export CSV (server-side) ----
+  // S8-03 (ARQ-25): la ruta real es /board/reports/export/csv y va con el token (→ blob); nada de enlaces sin auth.
   async function exportCsvServer() {
+    if (!orgId) return;
+    setCsvBusy(true);
     try {
-      if (!orgId) return;
-      const q = new URLSearchParams({
-        orgId,
-        from: dateFrom,
-        to: dateTo,
-      }).toString();
-      const url = `/board/reports/export?${q}`;
-      if (isWeb) {
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `condos-report-${orgId}-${dateFrom}_${dateTo}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      } else {
-        const file =
-          FileSystem.cacheDirectory! +
-          `condos-report-${orgId}-${dateFrom}_${dateTo}.csv`;
-        const dl = await FileSystem.downloadAsync(url, file);
-        if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(dl.uri);
-      }
-    } catch (e: any) {
-      Alert.alert(
-        "Exportar CSV",
-        e?.message ?? "No fue posible exportar"
-      );
+      const q = new URLSearchParams({ orgId, from: dateFrom, to: dateTo }).toString();
+      await downloadAuthed(`/board/reports/export/csv?${q}`, `reporte-condominios-${dateFrom}_${dateTo}.csv`);
+    } catch (e) {
+      console.error("No se pudo descargar el CSV de reportes", e);
+      toast.show("No pudimos descargar el archivo.", "error");
+    } finally {
+      setCsvBusy(false);
     }
   }
 
@@ -510,7 +497,8 @@ export default function ReportsCompany() {
             alignItems: "center",
           }}
         >
-          <Pill label="CSV (server)" onPress={exportCsvServer} />
+          <Button testID="reports-csv" variant="secondary" size="sm" icon="download-outline" label="Descargar CSV"
+            loading={csvBusy} onPress={exportCsvServer} />
         </View>
       </View>
     </View>
@@ -878,6 +866,11 @@ export default function ReportsCompany() {
       >
         <Header />
         <Filters />
+        <View style={{ alignItems: "center" }}>
+          <View style={{ width: CONTAINER_W, maxWidth: "100%" }}>
+            <WorkReportCard boards={boardNames} orgId={orgId} />
+          </View>
+        </View>
 
         <Collection />
 
@@ -958,7 +951,6 @@ export default function ReportsCompany() {
                     >
                       Tendencia de tareas (últimos 30 días)
                     </Text>
-                    <Chip text="Actividad reciente ▾" />
                   </View>
 
                   <VictoryChart
@@ -1138,66 +1130,6 @@ export default function ReportsCompany() {
                     </>
                   );
                 })(),
-                { flex: 1, minWidth: 320 }
-              )}
-            </View>
-
-            {/* Heatmap + Atraso por antigüedad */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Mapa de calor por día y hora
-                  </Text>
-                  {(data?.heatmap?.matrix?.length ?? 0) === 0 ? (
-                    <Text style={{ color: C.sub }}>
-                      Sin datos de actividad por hora
-                    </Text>
-                  ) : (
-                    <Heatmap
-                      days={data?.heatmap?.days ?? []}
-                      hours={data?.heatmap?.hours ?? []}
-                      matrix={data?.heatmap?.matrix ?? []}
-                    />
-                  )}
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Atraso por antigüedad
-                  </Text>
-                  {(data?.overdueBuckets ?? []).map((b) => (
-                    <ProgressRow
-                      key={b.label}
-                      label={b.label}
-                      value={b.value}
-                    />
-                  ))}
-                </>,
                 { flex: 1, minWidth: 320 }
               )}
             </View>
@@ -1289,6 +1221,9 @@ export default function ReportsCompany() {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <Header />
       <Filters />
+      <View style={{ padding: 12 }}>
+        <WorkReportCard boards={boardNames} orgId={orgId} />
+      </View>
 
       <ScrollView
         style={{ flex: 1 }}
@@ -1378,7 +1313,6 @@ export default function ReportsCompany() {
                     >
                       Tendencia de tareas (últimos 30 días)
                     </Text>
-                    <Chip text="Actividad reciente ▾" />
                   </View>
 
                   <VictoryChart
@@ -1558,66 +1492,6 @@ export default function ReportsCompany() {
                     </>
                   );
                 })(),
-                { flex: 1, minWidth: 320 }
-              )}
-            </View>
-
-            {/* Heatmap + Atraso por antigüedad */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Mapa de calor por día y hora
-                  </Text>
-                  {(data?.heatmap?.matrix?.length ?? 0) === 0 ? (
-                    <Text style={{ color: C.sub }}>
-                      Sin datos de actividad por hora
-                    </Text>
-                  ) : (
-                    <Heatmap
-                      days={data?.heatmap?.days ?? []}
-                      hours={data?.heatmap?.hours ?? []}
-                      matrix={data?.heatmap?.matrix ?? []}
-                    />
-                  )}
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Atraso por antigüedad
-                  </Text>
-                  {(data?.overdueBuckets ?? []).map((b) => (
-                    <ProgressRow
-                      key={b.label}
-                      label={b.label}
-                      value={b.value}
-                    />
-                  ))}
-                </>,
                 { flex: 1, minWidth: 320 }
               )}
             </View>
