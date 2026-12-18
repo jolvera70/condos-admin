@@ -29,3 +29,6 @@ app/(company)/board-report.tsx
 components/reports/WorkReportCard.tsx
 lib/download.ts
 lib/workReport.ts
+# TAREAS-ORG: tareas de todos los condominios (administrador / supervisor)
+app/(company)/org-tasks.tsx
+components/tasks/usePeople.ts
