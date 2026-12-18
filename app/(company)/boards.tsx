@@ -102,15 +102,18 @@ function Select<T extends string>({
                                     options,
                                     onChange,
                                     minWidth = 160,
+                                    testID,
                                   }: {
   value: T;
   options: Option<T>[];
   onChange: (v: T) => void;
   minWidth?: number;
+  testID?: string;
 }) {
   if (Platform.OS === "web") {
     return (
         <select
+            data-testid={testID}
             value={value}
             onChange={(e) => onChange(e.currentTarget.value as T)}
             style={{
@@ -137,6 +140,7 @@ function Select<T extends string>({
         options.find((o) => o.value === value)?.label ?? String(value);
     return (
         <Pressable
+            testID={testID}
             onPress={() => {
               ActionSheetIOS.showActionSheetWithOptions(
                   {
@@ -168,6 +172,7 @@ function Select<T extends string>({
   // Android
   return (
       <View
+          testID={testID}
           style={{
             minWidth,
             borderWidth: 1,
@@ -202,8 +207,10 @@ function PillButton({
                       tone = "primary",
                       size = "md",
                       style,
+                      testID,
                     }: {
   label: string;
+  testID?: string;
   onPress: () => void;
   disabled?: boolean;
   tone?: "primary" | "secondary" | "warning" | "danger";
@@ -223,6 +230,7 @@ function PillButton({
 
   return (
       <Pressable
+          testID={testID}
           disabled={disabled}
           onPress={onPress}
           style={({ pressed }) => [
@@ -515,7 +523,9 @@ export default function BoardsCompany() {
 
   /* =================== Supervisores =================== */
   const loadSupervisors = useCallback(async () => {
-    if (!selectedOrgId) {
+    // S7-05 (S7-REV-01): solo ADMINISTRADOR/SUPERADMIN asignan supervisor (el backend lo exige); el
+    // SUPERVISOR no ve el selector ni necesita la lista.
+    if (!selectedOrgId || !canCrudBoards) {
       setSupervisors([]);
       return;
     }
@@ -537,7 +547,7 @@ export default function BoardsCompany() {
     } catch {
       setSupervisors([]);
     }
-  }, [selectedOrgId]);
+  }, [selectedOrgId, canCrudBoards]);
 
   useEffect(() => {
     loadSupervisors();
@@ -879,6 +889,7 @@ export default function BoardsCompany() {
 
                       {canCrudBoards && (
                           <PillButton
+                              testID="boards-create-toggle"
                               label={showCreate ? "Ocultar" : "Crear condominio"}
                               tone={showCreate ? "secondary" : "primary"}
                               size="sm"
@@ -956,6 +967,7 @@ export default function BoardsCompany() {
                             Supervisor asignado (opcional)
                           </Text>
                           <Select
+                              testID="board-create-supervisor"
                               value={supervisorUserId as any}
                               onChange={(v) => setSupervisorUserId(String(v))}
                               options={[
@@ -1091,6 +1103,7 @@ export default function BoardsCompany() {
                                 </Text>
                                 <View style={{ marginBottom: 10 }}>
                                   <Select
+                                      testID="board-edit-supervisor"
                                       value={supervisorUserId as any}
                                       onChange={(v) => setSupervisorUserId(String(v))}
                                       options={[
@@ -1360,6 +1373,7 @@ export default function BoardsCompany() {
                               {canCrudBoards && (
                                   <>
                                     <PillButton
+                                        testID={`board-edit-${b.id}`}
                                         label="Editar"
                                         tone="secondary"
                                         size="sm"
