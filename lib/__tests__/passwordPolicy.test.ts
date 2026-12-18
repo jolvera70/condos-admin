@@ -1,5 +1,5 @@
 /** S3-16 (D9): misma política que el backend. */
-import { passwordProblem } from "../passwordPolicy";
+import { passwordProblem, utf8Bytes } from "../passwordPolicy";
 
 describe("passwordProblem", () => {
   it("longitud, comunes y correo", () => {
@@ -14,5 +14,13 @@ describe("passwordProblem", () => {
     expect(passwordProblem("gatoverde")).toContain("10 caracteres"); // 9
     expect(passwordProblem("  gatoverde  ")).toContain("10 caracteres"); // 9 tras trim
     expect(passwordProblem("gatoverdes")).toBeNull(); // 10
+  });
+  it("S4-01 (ARQ-28): máximo 72 bytes UTF-8, igual que el backend", () => {
+    expect(utf8Bytes("añ")).toBe(3);
+    expect(utf8Bytes("\u{1F600}")).toBe(4);
+    expect(passwordProblem("ab".repeat(36))).toBeNull(); // 72 bytes
+    expect(passwordProblem("ab".repeat(36) + "c")).toContain("72 bytes"); // 73
+    expect(passwordProblem("añ".repeat(24))).toBeNull(); // 48 caracteres = 72 bytes
+    expect(passwordProblem("añ".repeat(24) + "a")).toContain("72 bytes"); // 73 bytes
   });
 });
