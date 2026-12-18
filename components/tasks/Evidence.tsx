@@ -327,8 +327,12 @@ export function EvidenceGallery({ items, loading, error, onRetry, canUpload, pen
         out.push({ label: `Mover a ${phaseLabel(to)}`, icon: "swap-horizontal-outline", testID: `evidence-move-${a.id}`, onPress: close(() => move(a, to)) });
       }
     }
-    if (a.permissions?.remove) {
+    // S8-REV-01 (§D8.1): "Reemplazar" solo con la tarea abierta; cerrada solo se puede retirar.
+    const taskOpen = actions?.taskStatus === "OPEN" || actions?.taskStatus === "IN_PROGRESS";
+    if (a.permissions?.remove && taskOpen) {
       out.push({ label: isImage(a) ? "Reemplazar foto" : "Reemplazar archivo", icon: "repeat-outline", testID: `evidence-replace-${a.id}`, onPress: close(() => startReplace(a)) });
+    }
+    if (a.permissions?.remove) {
       out.push({ label: a.permissions.reasonRequired ? "Retirar evidencia" : "Quitar evidencia", icon: "trash-outline", tone: "danger",
         testID: `evidence-remove-${a.id}`, onPress: close(() => setDialog({ att: a, mode: "remove" })) });
     }

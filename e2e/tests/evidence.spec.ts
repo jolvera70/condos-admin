@@ -131,6 +131,7 @@ test("S8-01 (3, 7): la administradora retira con motivo en una tarea terminada; 
   await page.getByTestId("evidence-menu-a1").click();
   await expect(page.getByTestId("evidence-remove-a1")).toContainText("Retirar evidencia");
   await expect(page.getByTestId("evidence-move-a1")).toHaveCount(0);
+  await expect(page.getByTestId("evidence-replace-a1")).toHaveCount(0); // S8-REV-01: tarea terminada → solo Retirar
   await page.getByTestId("evidence-remove-a1").click();
   const dialog = page.getByTestId("evidence-remove-dialog");
   await expect(dialog).toContainText("¿Retirar esta evidencia?");

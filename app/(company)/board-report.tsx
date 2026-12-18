@@ -24,6 +24,34 @@ type DoneRow = WorkReportDto["done"][number];
 type PendingRow = WorkReportDto["pending"][number];
 const PAGE = 20;
 
+// S8-REV-02: a nivel de módulo para que un re-render (p. ej. "Descargar PDF") no vuelva a montar las miniaturas
+// ni a pedir las fotos a /files.
+function PhotoSlot({ t, phase, mobile, openPhoto }: {
+  t: DoneRow; phase: "BEFORE" | "AFTER"; mobile: boolean; openPhoto: (t: DoneRow, phase: "BEFORE" | "AFTER") => void;
+}) {
+  const photo = (phase === "BEFORE" ? t.before : t.after)[0];
+  const name = phase === "BEFORE" ? "Antes" : "Después";
+  const size = mobile ? { flex: 1, aspectRatio: 4 / 3 } : { width: 160, height: 120 };
+  if (!photo) {
+    return (
+      <View testID="report-no-photo" style={[size, { borderRadius: radius.md, borderWidth: 1, borderStyle: "dashed", borderColor: color.border.subtle,
+        backgroundColor: color.bg.sunken, alignItems: "center", justifyContent: "center", gap: space[1] }]}>
+        <Ionicons name="image-outline" size={20} color={color.text.muted} />
+        <Text style={[type.caption, { color: color.text.muted }]}>Sin foto</Text>
+        <View style={{ position: "absolute", top: space[2], left: space[2] }}><Badge label={name} tone={phase === "BEFORE" ? "neutral" : "success"} size="sm" /></View>
+      </View>
+    );
+  }
+  return (
+    <Pressable testID={`report-${phase === "BEFORE" ? "before" : "after"}-${t.id}`} onPress={() => openPhoto(t, phase)}
+      accessibilityRole="button" accessibilityLabel={`Ver foto del ${name.toLowerCase()}: ${t.title}`}
+      style={(s: any) => [size, { borderRadius: radius.md, overflow: "hidden", borderWidth: 1, borderColor: color.border.subtle }, webFocus(!!s.focused)]}>
+      <AuthImage fileKey={photo.key} accessibilityLabel={`Foto del ${name.toLowerCase()}`} style={{ width: "100%", height: "100%" }} />
+      <View style={{ position: "absolute", top: space[2], left: space[2] }}><Badge label={name} tone={phase === "BEFORE" ? "neutral" : "success"} size="sm" /></View>
+    </Pressable>
+  );
+}
+
 export default function BoardReportScreen() {
   const params = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string; from?: string; to?: string }>();
   const boardId = String(params.boardId ?? "");
@@ -153,30 +181,6 @@ export default function BoardReportScreen() {
     );
   };
 
-  const PhotoSlot = ({ t, phase }: { t: DoneRow; phase: "BEFORE" | "AFTER" }) => {
-    const photo = (phase === "BEFORE" ? t.before : t.after)[0];
-    const name = phase === "BEFORE" ? "Antes" : "Después";
-    const size = mobile ? { flex: 1, aspectRatio: 4 / 3 } : { width: 160, height: 120 };
-    if (!photo) {
-      return (
-        <View testID="report-no-photo" style={[size, { borderRadius: radius.md, borderWidth: 1, borderStyle: "dashed", borderColor: color.border.subtle,
-          backgroundColor: color.bg.sunken, alignItems: "center", justifyContent: "center", gap: space[1] }]}>
-          <Ionicons name="image-outline" size={20} color={color.text.muted} />
-          <Text style={[type.caption, { color: color.text.muted }]}>Sin foto</Text>
-          <View style={{ position: "absolute", top: space[2], left: space[2] }}><Badge label={name} tone={phase === "BEFORE" ? "neutral" : "success"} size="sm" /></View>
-        </View>
-      );
-    }
-    return (
-      <Pressable testID={`report-${phase === "BEFORE" ? "before" : "after"}-${t.id}`} onPress={() => openPhoto(t, phase)}
-        accessibilityRole="button" accessibilityLabel={`Ver foto del ${name.toLowerCase()}: ${t.title}`}
-        style={(s: any) => [size, { borderRadius: radius.md, overflow: "hidden", borderWidth: 1, borderColor: color.border.subtle }, webFocus(!!s.focused)]}>
-        <AuthImage fileKey={photo.key} accessibilityLabel={`Foto del ${name.toLowerCase()}`} style={{ width: "100%", height: "100%" }} />
-        <View style={{ position: "absolute", top: space[2], left: space[2] }}><Badge label={name} tone={phase === "BEFORE" ? "neutral" : "success"} size="sm" /></View>
-      </Pressable>
-    );
-  };
-
   const doneRow = (t: DoneRow, i: number) => {
     const extra = t.extraPhotos > 0 ? `+${t.extraPhotos} ${t.extraPhotos === 1 ? "foto" : "fotos"} en la tarea` : null;
     const meta = [`Terminada el ${formatDate(t.completedAt)}`, t.assigneeName || "Sin asignar", closeDaysText(t.closeDays)].filter(Boolean).join(" · ");
@@ -191,8 +195,8 @@ export default function BoardReportScreen() {
           {extra ? <Text style={[type.caption, { color: color.text.muted }]}>{extra}</Text> : null}
         </Pressable>
         <View style={{ flexDirection: "row", gap: space[3], width: mobile ? "100%" : undefined }}>
-          <PhotoSlot t={t} phase="BEFORE" />
-          <PhotoSlot t={t} phase="AFTER" />
+          <PhotoSlot t={t} phase="BEFORE" mobile={mobile} openPhoto={openPhoto} />
+          <PhotoSlot t={t} phase="AFTER" mobile={mobile} openPhoto={openPhoto} />
         </View>
       </View>
     );
