@@ -70,7 +70,8 @@
     "preset": "jest-expo",
     "testMatch": [
       "**/theme/__tests__/**/*.test.ts",
-      "**/lib/__tests__/**/*.test.ts"
+      "**/lib/__tests__/**/*.test.ts",
+      "**/components/tasks/__tests__/**/*.test.ts"
     ]
   }
 }

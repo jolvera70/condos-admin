@@ -5,8 +5,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { Platform, Pressable, ScrollView, Text, TextStyle, View, ViewStyle } from "react-native";
-import { chargeStatusLabel, formatMoney, reconciliationLabel } from "../format";
-import { FeedbackTone, chargeStatus, color, layout, radius, reconciliationStatus, shadow, space, type } from "../tokens";
+import { chargeStatusLabel, formatMoney, reconciliationLabel, taskStatusLabel } from "../format";
+import { FeedbackTone, chargeStatus, color, layout, radius, reconciliationStatus, shadow, space, taskStatus, type } from "../tokens";
 import { webFocus } from "./Button";
 
 const cardShadow: any = Platform.OS === "web" ? { boxShadow: shadow.sm.web } : shadow.sm.native;
@@ -92,13 +92,15 @@ export function PageHeader({ title, subtitle, actions, breadcrumb, testID }: {
 }
 
 /* ---------------- KpiCard ---------------- */
-export function KpiCard({ label, value, caption, tone = "neutral", icon, onPress, loading, testID }: {
+export function KpiCard({ label, value, caption, tone = "neutral", icon, onPress, loading, testID, style }: {
   label: string; value: string; caption?: React.ReactNode;
   tone?: "neutral" | FeedbackTone; icon?: keyof typeof Ionicons.glyphMap; onPress?: () => void; loading?: boolean; testID?: string;
+  /** S7: ajuste de tamaño en rejillas (p. ej. 2×2 en móvil). */
+  style?: ViewStyle;
 }) {
   const accent = tone === "neutral" ? color.border.subtle : color.feedback[tone].solid;
   return (
-    <Card testID={testID} onPress={onPress} style={{ flexGrow: 1, flexBasis: 200, borderLeftWidth: 4, borderLeftColor: accent }}>
+    <Card testID={testID} onPress={onPress} style={[{ flexGrow: 1, flexBasis: 200, borderLeftWidth: 4, borderLeftColor: accent }, style ?? {}]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         {icon && <Ionicons name={icon} size={18} color={color.text.muted} />}
         <Text style={[type.label, { color: color.text.muted }]}>{label}</Text>
@@ -197,6 +199,12 @@ export function ListRow({ title, subtitle, trailing, trailingSub, leadingIcon, o
     );
   }
   return <View testID={testID} style={style}>{content}</View>;
+}
+
+/** S7 (§D7.2): estado de tarea traducido (ícono + texto + tono). Desconocido → "Sin estado" neutro. */
+export function TaskStatusBadge({ status, testID = "task-status-badge", size = "md" }: { status?: string | null; testID?: string; size?: "sm" | "md" }) {
+  const s = (status && (taskStatus as any)[status]) as { tone: FeedbackTone; icon: string } | undefined;
+  return <Badge testID={testID} size={size} label={taskStatusLabel(status)} tone={s?.tone ?? "neutral"} icon={s?.icon ?? "help-circle-outline"} />;
 }
 
 /* ---------------- Tabs ---------------- */

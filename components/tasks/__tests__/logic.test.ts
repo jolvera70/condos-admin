@@ -1,0 +1,57 @@
+/** S7: reglas del flujo de tareas con el reloj de la especificación (15 dic 2026 18:00 CDMX). Corre en 3 zonas. */
+import type { TaskDto } from "../api";
+import { filterTab, isOverdue, mySections, myRecentDone, sortForTab, taskKpis, todayCdmx } from "../logic";
+
+const NOW = new Date("2026-12-16T00:00:00Z"); // 15 dic 2026 18:00 CDMX
+const t = (id: string, status: string, dueDate?: string | null, extra: Partial<TaskDto> = {}): TaskDto =>
+  ({ id, boardId: "b", title: id, status, dueDate: dueDate ?? null, createdAt: "2026-12-10T15:00:00Z", ...extra } as TaskDto);
+
+const tasks: TaskDto[] = [
+  t("t1", "OPEN", "2026-12-12"),
+  t("t2", "IN_PROGRESS", "2026-12-15"),
+  t("t3", "DONE", null, { completedAt: "2026-12-14T17:00:00Z" }),
+  t("t4", "OPEN", null),
+  t("t5", "CANCELED", "2026-12-01"),
+  t("t6", "ARCHIVED", null),
+  t("t7", "DONE", null, { completedAt: "2026-11-30T17:00:00Z" }),
+];
+
+describe("tareas: vencimiento y KPIs", () => {
+  it("vencida solo si está activa y la fecha ya pasó en CDMX", () => {
+    expect(isOverdue(tasks[0], NOW)).toBe(true);
+    expect(isOverdue(tasks[1], NOW)).toBe(false); // vence hoy
+    expect(isOverdue(tasks[4], NOW)).toBe(false); // cancelada
+  });
+  it("KPIs del criterio visual 2", () => {
+    expect(taskKpis(tasks, NOW)).toEqual({ open: 2, inProgress: 1, overdue: 1, doneThisMonth: 1, doneTotal: 2 });
+  });
+  it("hoy en CDMX", () => {
+    expect(todayCdmx(NOW)).toBe("2026-12-15");
+  });
+});
+
+describe("tareas: pestañas y orden", () => {
+  it("Activas = OPEN + IN_PROGRESS; ARCHIVED nunca se lista", () => {
+    expect(filterTab(tasks, "active", NOW).map((x) => x.id)).toEqual(["t1", "t2", "t4"]);
+    expect(filterTab(tasks, "canceled", NOW).map((x) => x.id)).toEqual(["t5"]);
+    expect(filterTab(tasks, "all", NOW).map((x) => x.id)).not.toContain("t6");
+  });
+  it("vencidas primero, luego por fecha y sin fecha al final", () => {
+    expect(sortForTab(filterTab(tasks, "active", NOW), "active", NOW).map((x) => x.id)).toEqual(["t1", "t2", "t4"]);
+  });
+  it("terminadas por fecha de término desc", () => {
+    expect(sortForTab(filterTab(tasks, "done", NOW), "done", NOW).map((x) => x.id)).toEqual(["t3", "t7"]);
+  });
+});
+
+describe("Mis tareas del operativo", () => {
+  it("secciones Vencidas → Para hoy → Sin fecha (sin vacías)", () => {
+    expect(mySections(tasks, NOW).map((s) => [s.title, s.tasks.map((x) => x.id)])).toEqual([
+      ["Vencidas", ["t1"]], ["Para hoy", ["t2"]], ["Sin fecha", ["t4"]],
+    ]);
+  });
+  it("Terminadas: últimos 30 días", () => {
+    expect(myRecentDone(tasks, NOW).map((x) => x.id)).toEqual(["t3", "t7"]);
+    expect(myRecentDone(tasks, new Date("2027-01-20T00:00:00Z")).map((x) => x.id)).toEqual([]);
+  });
+});
