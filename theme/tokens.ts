@@ -122,6 +122,16 @@ export const reconciliationStatus: Record<ReconciliationStatus, { label: string;
   REJECTED: { label: "Rechazado", tone: "error", icon: "close-circle" },
 };
 
+/** S7 (§D7.2): estados de tarea. Etiqueta + tono + ícono; nunca solo color ni el enum crudo. */
+export type TaskStatus = "OPEN" | "IN_PROGRESS" | "DONE" | "CANCELED" | "ARCHIVED";
+export const taskStatus: Record<TaskStatus, { label: string; plural: string; tone: FeedbackTone; icon: string }> = {
+  OPEN: { label: "Pendiente", plural: "Pendientes", tone: "info", icon: "time-outline" },
+  IN_PROGRESS: { label: "En curso", plural: "En curso", tone: "warning", icon: "play-circle-outline" },
+  DONE: { label: "Terminada", plural: "Terminadas", tone: "success", icon: "checkmark-circle" },
+  CANCELED: { label: "Cancelada", plural: "Canceladas", tone: "neutral", icon: "close-circle-outline" },
+  ARCHIVED: { label: "Archivada", plural: "Archivadas", tone: "neutral", icon: "archive-outline" },
+};
+
 /** Etiquetas de método de pago en español (hoy se muestra "TRANSFER"). */
 export const paymentMethodLabels: Record<string, string> = {
   TRANSFER: "Transferencia",
@@ -233,5 +243,5 @@ export const icons = {
 /* ------------------------------------------------------------------ */
 export const motion = { fast: 120, base: 200, slow: 320, easing: "cubic-bezier(0.2, 0, 0, 1)" } as const;
 
-export const theme = { palette, color, type, fontFamily, space, layout, radius, shadow, focusRing, iconSize, icons, motion, chargeStatus, reconciliationStatus } as const;
+export const theme = { palette, color, type, fontFamily, space, layout, radius, shadow, focusRing, iconSize, icons, motion, chargeStatus, reconciliationStatus, taskStatus } as const;
 export default theme;

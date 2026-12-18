@@ -9,7 +9,7 @@
  *
  * Enums: la traducción vive SOLO aquí (chargeStatusLabel, reconciliationLabel, paymentMethodLabel).
  */
-import { chargeStatus, paymentMethodLabels as METHOD_LABELS, reconciliationStatus } from "./tokens";
+import { chargeStatus, paymentMethodLabels as METHOD_LABELS, reconciliationStatus, taskStatus } from "./tokens";
 
 export const BUSINESS_TZ = "America/Mexico_City";
 const CDMX_OFFSET_MS = -6 * 60 * 60 * 1000;
@@ -110,6 +110,11 @@ export function chargeStatusLabel(status?: string | null): string {
 
 export function reconciliationLabel(status?: string | null): string {
   return (status && (reconciliationStatus as Record<string, { label: string }>)[status]?.label) || "Sin estado";
+}
+
+/** S7 (§D7.2): "Pendiente", "En curso"…; desconocido → "Sin estado" (nunca el enum). */
+export function taskStatusLabel(status?: string | null): string {
+  return (status && (taskStatus as Record<string, { label: string }>)[status]?.label) || "Sin estado";
 }
 
 export function paymentMethodLabel(method?: string | null): string {

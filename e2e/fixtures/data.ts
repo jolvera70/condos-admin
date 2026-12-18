@@ -1,5 +1,6 @@
 // e2e/fixtures/data.ts — datos de ejemplo de la especificación de Diseño (Sprint 3), tipados contra el contrato
 // real del frontend: si el contrato cambia, `tsc` falla aquí.
+import type { AttachmentDto, CommentDto, TaskDto } from "../../components/tasks/api";
 import type { AccountStatement, BillingSummary, ChargeDto, PaymentDto, PaymentInfo, StatementSummary } from "../../lib/types/api";
 
 export const ORG = "000000000000000000000a01";
@@ -78,3 +79,41 @@ export function billingSummary(over: Partial<BillingSummary> = {}): BillingSumma
     ...over,
   };
 }
+
+/* ---------------- S7: flujo de tareas (§D7.9) ---------------- */
+
+/** Luis Pérez es el operativo de la sesión (sub u-operativo); Ana López, la supervisora. */
+export const LUIS = "u-operativo";
+export const people = [
+  { id: LUIS, fullName: "Luis Pérez", email: "luis@example.test", orgs: [{ orgId: ORG, role: "OPERATIVO", status: "ACTIVE" }] },
+  { id: "u-supervisor", fullName: "Ana López", email: "ana@example.test", orgs: [{ orgId: ORG, role: "SUPERVISOR", status: "ACTIVE" }] },
+  { id: "u-condo", fullName: "Marta Ruiz", email: "marta@example.test", orgs: [{ orgId: ORG, role: "CONDOMINO", status: "ACTIVE" }] },
+];
+
+// Todos los enums de tarea aparecen en los datos: ninguno debe verse en la UI.
+export const tasks: TaskDto[] = [
+  { id: "t1", boardId: BOARD, orgId: ORG, title: "Reparar fuga en la cisterna", description: "Torre A, cuarto de máquinas.",
+    assigneeId: LUIS, dueDate: "2026-12-12", status: "OPEN", reportedBy: "u-condo", createdAt: "2026-12-10T15:00:00Z", updatedAt: "2026-12-10T15:00:00Z" },
+  { id: "t2", boardId: BOARD, orgId: ORG, title: "Pintar barandal del acceso", description: "",
+    assigneeId: LUIS, dueDate: "2026-12-15", status: "IN_PROGRESS", reportedBy: "u-supervisor", createdAt: "2026-12-11T15:00:00Z", updatedAt: "2026-12-14T15:00:00Z" },
+  { id: "t3", boardId: BOARD, orgId: ORG, title: "Cambiar luminarias del estacionamiento", description: "Seis lámparas LED.",
+    assigneeId: LUIS, dueDate: "2026-12-14", status: "DONE", reportedBy: "u-supervisor", createdAt: "2026-12-08T15:00:00Z",
+    updatedAt: "2026-12-14T17:00:00Z", completedAt: "2026-12-14T17:00:00Z" },
+  { id: "t4", boardId: BOARD, orgId: ORG, title: "Revisar bomba de la alberca", status: "OPEN", createdAt: "2026-12-12T15:00:00Z", updatedAt: "2026-12-12T15:00:00Z" },
+  { id: "t5", boardId: BOARD, orgId: ORG, title: "Podar el área verde norte", status: "CANCELED", assigneeId: LUIS, createdAt: "2026-12-01T15:00:00Z", updatedAt: "2026-12-02T15:00:00Z" },
+  { id: "t6", boardId: BOARD, orgId: ORG, title: "Tarea archivada", status: "ARCHIVED", createdAt: "2026-11-01T15:00:00Z" },
+];
+
+const KEY = (n: string) => `orgs/${ORG}/task-attachment/${n}`;
+export const evidenceT3: AttachmentDto[] = [
+  { id: "a1", key: KEY("a1.png"), contentType: "image/png", size: 68, phase: "BEFORE", createdBy: LUIS, createdAt: "2026-12-14T16:20:00Z" },
+  { id: "a2", key: KEY("a2.png"), contentType: "image/png", size: 68, phase: "AFTER", createdBy: LUIS, createdAt: "2026-12-14T16:55:00Z" },
+  { id: "a3", key: KEY("a3.pdf"), contentType: "application/pdf", size: 1200, phase: null, createdBy: "u-supervisor", createdAt: "2026-12-14T18:00:00Z" },
+];
+export const commentsT3: CommentDto[] = [
+  { id: "c1", taskId: "t3", authorId: "u-supervisor", text: "Quedó muy bien, gracias.", createdAt: Date.parse("2026-12-14T19:00:00Z") },
+];
+
+/** PNG de 1×1 (gris) para las miniaturas simuladas. */
+export const PNG_1PX = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "base64");
