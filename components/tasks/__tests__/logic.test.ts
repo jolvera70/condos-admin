@@ -1,5 +1,6 @@
 /** S7: reglas del flujo de tareas con el reloj de la especificación (15 dic 2026 18:00 CDMX). Corre en 3 zonas. */
 import type { TaskDto } from "../api";
+import { movementText, reasonValid } from "../logic";
 import { filterTab, isOverdue, mySections, myRecentDone, sortForTab, taskKpis, todayCdmx } from "../logic";
 
 const NOW = new Date("2026-12-16T00:00:00Z"); // 15 dic 2026 18:00 CDMX
@@ -53,5 +54,26 @@ describe("Mis tareas del operativo", () => {
   it("Terminadas: últimos 30 días", () => {
     expect(myRecentDone(tasks, NOW).map((x) => x.id)).toEqual(["t3", "t7"]);
     expect(myRecentDone(tasks, new Date("2027-01-20T00:00:00Z")).map((x) => x.id)).toEqual([]);
+  });
+});
+
+describe("S8-01: motivo y bitácora de evidencia", () => {
+  it("valida el motivo como el servidor (3–300 tras recortar, sin etiquetas)", () => {
+    expect(reasonValid("")).toBe(false);
+    expect(reasonValid("ab")).toBe(false);
+    expect(reasonValid("  abc  ")).toBe(true);
+    expect(reasonValid("x".repeat(300))).toBe(true);
+    expect(reasonValid("x".repeat(301))).toBe(false);
+    expect(reasonValid("<b>hola</b>")).toBe(false);
+  });
+  it("textos de los movimientos (sin enums ni ids)", () => {
+    const base = { id: "e", at: "2026-12-18T16:40:00Z" };
+    expect(movementText({ ...base, type: "EVIDENCE_REMOVED", actorName: "Luis Pérez", byAuthor: true })?.title)
+      .toBe("Evidencia retirada por su autor, Luis Pérez");
+    const r = movementText({ ...base, type: "EVIDENCE_REMOVED", actorName: "Ana Ruiz", reason: "Foto de otro condominio", byAuthor: false });
+    expect(r).toMatchObject({ title: "Evidencia retirada por Ana Ruiz", body: "Motivo: Foto de otro condominio", tone: "warning" });
+    expect(movementText({ ...base, type: "EVIDENCE_PHASE_CHANGED", actorName: null, fromPhase: null, toPhase: "BEFORE" })?.title)
+      .toBe("Personal de la administración movió una foto de Otros archivos a Antes");
+    expect(movementText({ ...base, type: "OTRO" })).toBeNull();
   });
 });

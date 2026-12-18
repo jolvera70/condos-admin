@@ -4,8 +4,8 @@ import { Button, color, formatDateTime, parseDateOnly, space, TextField, timeAgo
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
 import { Text, View } from "react-native";
-import type { AttachmentDto, CommentDto, TaskDto } from "./api";
-import { commentDate } from "./logic";
+import type { AttachmentDto, CommentDto, TaskDto, TaskEventDto } from "./api";
+import { commentDate, movementText, phaseNoun } from "./logic";
 
 const MAX = 1000;
 
@@ -40,12 +40,24 @@ export function CommentBox({ onSubmit, testID = "task-comment" }: { onSubmit: (t
   );
 }
 
-type Event = { key: string; at: number; tone: "info" | "success" | "neutral"; title: React.ReactNode; body?: string; when: string };
+type Event = {
+  key: string; at: number; tone: "info" | "success" | "neutral" | "warning"; title: React.ReactNode; body?: string; when: string;
+  testID?: string;
+};
+
 
 const ms = (v?: string | null) => parseDateOnly(v)?.getTime() ?? 0;
 
-export function buildTimeline(task: TaskDto, comments: CommentDto[], evidence: AttachmentDto[], userName: (id?: string | null) => string): Event[] {
+export function buildTimeline(task: TaskDto, comments: CommentDto[], evidence: AttachmentDto[], userName: (id?: string | null) => string,
+  events: TaskEventDto[] = []): Event[] {
   const out: Event[] = [];
+  // S8-01 (BE-8.4): retiros y cambios de fase de la bitácora del servidor (nombre resuelto por el servidor).
+  for (const e of events) {
+    const m = movementText(e);
+    if (!m) continue;
+    out.push({ key: `e-${e.id}`, at: ms(e.at), tone: m.tone, testID: m.kind === "removed" ? "timeline-evidence-removed" : "timeline-evidence-moved",
+      when: m.kind === "removed" ? `${phaseNoun(e.phase)} · ${timeAgo(e.at)}` : timeAgo(e.at), title: m.title, body: m.body });
+  }
   if (task.createdAt) {
     out.push({ key: "created", at: ms(task.createdAt), tone: "neutral", when: formatDateTime(task.createdAt),
       title: `Creada por ${task.reportedBy ? userName(task.reportedBy) : "la administración"}` });
@@ -79,15 +91,24 @@ export function buildTimeline(task: TaskDto, comments: CommentDto[], evidence: A
   return out.sort((a, b) => b.at - a.at);
 }
 
-export function TaskTimeline({ task, comments, evidence, userName, testID = "task-timeline" }: {
+export function TaskTimeline({ task, comments, evidence, userName, testID = "task-timeline", movements = [], movementsError }: {
   task: TaskDto; comments: CommentDto[]; evidence: AttachmentDto[]; userName: (id?: string | null) => string; testID?: string;
+  /** S8-01: bitácora de evidencia (GET …/events). */
+  movements?: TaskEventDto[];
+  /** Si /events falló: el resto se ve y se avisa en una línea (sin tumbar la tarjeta). */
+  movementsError?: boolean;
 }) {
-  const events = buildTimeline(task, comments, evidence, userName);
-  if (!events.length) return <Text style={[type.body, { color: color.text.muted }]}>Sin actividad todavía.</Text>;
+  const events = buildTimeline(task, comments, evidence, userName, movements);
+  const warn = movementsError
+    ? <Text testID="timeline-events-error" style={[type.caption, { color: color.text.muted }]}>No pudimos cargar todos los movimientos.</Text>
+    : null;
+  if (!events.length) return <View style={{ gap: space[2] }}><Text style={[type.body, { color: color.text.muted }]}>Sin actividad todavía.</Text>{warn}</View>;
   return (
+    <View style={{ gap: space[2] }}>
+    {warn}
     <View testID={testID} style={{ borderLeftWidth: 2, borderLeftColor: color.border.subtle, marginLeft: space[1], gap: space[4], paddingVertical: space[1] }}>
       {events.map((e) => (
-        <View key={e.key} style={{ flexDirection: "row", gap: space[3] }}>
+        <View key={e.key} testID={e.testID} style={{ flexDirection: "row", gap: space[3] }}>
           <View style={{ width: 12, height: 12, borderRadius: 6, marginLeft: -7, marginTop: 5, backgroundColor: color.feedback[e.tone].solid }} />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[type.bodyStrong, { color: color.text.primary }]}>{e.title}</Text>
@@ -99,6 +120,7 @@ export function TaskTimeline({ task, comments, evidence, userName, testID = "tas
           </View>
         </View>
       ))}
+    </View>
     </View>
   );
 }

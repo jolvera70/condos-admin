@@ -1,7 +1,7 @@
 // components/tasks/logic.ts — S7: reglas puras del flujo de tareas (vencimiento, KPIs, pestañas, orden y
 // secciones). Sin React: las prueba `components/tasks/__tests__/logic.test.ts` en las tres zonas horarias.
 import { cdmxDay, daysUntil, parseDateOnly } from "@/theme";
-import type { TaskDto } from "./api";
+import type { TaskDto, TaskEventDto } from "./api";
 
 const ACTIVE = new Set(["OPEN", "IN_PROGRESS"]);
 export const isActive = (t: Pick<TaskDto, "status">) => ACTIVE.has(String(t.status));
@@ -120,4 +120,30 @@ export function todayCdmx(now: Date = new Date()): string {
 export function commentDate(v?: number | string | null): string | null {
   if (v === null || v === undefined || v === "") return null;
   return typeof v === "number" ? new Date(v).toISOString() : v;
+}
+
+/* ------------------------------ S8-01: evidencia ------------------------------ */
+
+/** Motivo para retirar evidencia: mismas reglas que el servidor (texto plano de 3 a 300 tras recortar). */
+export function reasonValid(r: string): boolean {
+  const t = r.trim();
+  return t.length >= 3 && t.length <= 300 && !/[<>]/.test(t);
+}
+
+const PHASE_NAME = (p?: string | null) => (p === "BEFORE" ? "Antes" : p === "AFTER" ? "Después" : "Otros archivos");
+/** Sustantivo de la fase para el pie del evento. */
+export const phaseNoun = (p?: string | null) => (p === "BEFORE" ? "Foto del antes" : p === "AFTER" ? "Foto del después" : "Archivo");
+
+/** Título, cuerpo y tono de un movimiento de la bitácora (§D8.1). null = tipo desconocido (no se muestra). */
+export function movementText(e: TaskEventDto): { title: string; body?: string; tone: "warning" | "neutral"; kind: "removed" | "moved" } | null {
+  const who = e.actorName || "Personal de la administración";
+  if (e.type === "EVIDENCE_REMOVED") {
+    return e.byAuthor
+      ? { title: `Evidencia retirada por su autor, ${who}`, tone: "neutral", kind: "removed" }
+      : { title: `Evidencia retirada por ${who}`, body: e.reason ? `Motivo: ${e.reason}` : undefined, tone: "warning", kind: "removed" };
+  }
+  if (e.type === "EVIDENCE_PHASE_CHANGED") {
+    return { title: `${who} movió una foto de ${PHASE_NAME(e.fromPhase)} a ${PHASE_NAME(e.toPhase)}`, tone: "neutral", kind: "moved" };
+  }
+  return null;
 }

@@ -45,6 +45,7 @@ function tasksApi(role: d.Role, over: ApiMap = {}): ApiMap {
     "GET /board/*/tasks/*/attachments": { body: [] },
     "GET /board/*/tasks/t3/comments": { body: d.commentsT3 },
     "GET /board/*/tasks/*/comments": { body: [] },
+    "GET /board/*/tasks/*/events": { body: [] }, // S8-01: bitácora de evidencia
     "GET /files/orgs/*/task-attachment/*": file,
     ...over,
   };
