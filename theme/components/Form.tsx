@@ -164,3 +164,29 @@ export function FilterBar({ search, children, testID }: {
     </View>
   );
 }
+
+/**
+ * UI-PERSONAL: casilla accesible (role checkbox, 44 px, foco visible). `label` en body; `description` opcional en caption.
+ * `children` permite una fila rica (p. ej. un cargo con su saldo a la derecha).
+ */
+export function Checkbox({ checked, onChange, label, description, disabled, testID, children }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; description?: string; disabled?: boolean; testID?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <Pressable testID={testID} onPress={() => !disabled && onChange(!checked)} disabled={disabled}
+      accessibilityRole="checkbox" accessibilityState={{ checked, disabled: !!disabled }} aria-checked={checked} accessibilityLabel={label}
+      style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingVertical: space[1], borderRadius: radius.md }, webFocus(!!s.focused)]}>
+      <View style={{ width: 22, height: 22, borderRadius: radius.sm, borderWidth: 2, alignItems: "center", justifyContent: "center",
+        borderColor: checked ? color.action.primary : color.border.control, backgroundColor: checked ? color.action.primary : color.bg.surface }}>
+        {checked ? <Ionicons name="checkmark" size={16} color={color.text.onPrimary} /> : null}
+      </View>
+      {children ?? (
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[type.body, { color: disabled ? color.text.muted : color.text.primary }]}>{label}</Text>
+          {!!description && <Text style={[type.caption, { color: color.text.muted }]}>{description}</Text>}
+        </View>
+      )}
+    </Pressable>
+  );
+}

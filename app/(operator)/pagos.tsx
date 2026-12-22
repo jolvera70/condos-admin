@@ -1,623 +1,262 @@
-// app/(operator)/pagos.tsx
-import * as FileSystem from "expo-file-system";
-import * as Sharing from "expo-sharing";
-import React, { useCallback, useEffect, useState } from "react";
+// app/(operator)/pagos.tsx — UI-PERSONAL OP-3 (ui-op-cond.md): registrar en ventanilla lo que paga un condómino; la
+// administración lo confirma. Corrige los cargos que no aparecían (vencidos y parciales: se piden sin `status` y se
+// filtran aquí) y el monto sugerido (suma SALDOS, no montos). Recordatorio con confirmación, CSV con downloadAuthed y
+// comprobante con AttachmentField (S9-07). Condominio del selector compartido del operativo (OC-5).
+import Head from "expo-router/head";
+import React, { useEffect, useMemo, useState } from "react";
+import { Text, useWindowDimensions, View } from "react-native";
 import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { apiAuth, BASE } from "../../lib/api";
-import { pickAndUploadFile } from "../../lib/attachments";
-import { useApp } from "../../lib/store";
-import { isUploadForbidden, OPERATOR_UPLOAD_FORBIDDEN } from "../../lib/files";
-import { useToast } from "../../theme";
+  Banner, Button, Card, ChargeStatusBadge, Checkbox, Dialog, EmptyState, ErrorState, ListRow, LoadingState, MoneyText,
+  PageHeader, ReconciliationBadge, Screen, Select, Skeleton, TextField, color, formatDate, formatMoney, layout,
+  paymentMethodLabel, space, timeAgo, type, useToast,
+} from "@/theme";
+import { AttachmentField, type AttachmentValue } from "../../components/files/AttachmentField";
+import { FilesScopeBanner, NO_TASKS_FILES, useBoardScope } from "../../components/boards/useBoardScope";
+import { apiAuth } from "../../lib/api";
+import { ChargeLite, chargeBalance, naturalCompare, openCharges, parseMoneyInput, sumBalances } from "../../lib/charges";
+import { downloadAuthed } from "../../lib/download";
+import { useSource } from "../../lib/useSource";
 
-const ui = {
-  bg: "#FBF1E1",
-  surface: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  danger: "#DC2626",
-  success: "#16A34A",
-};
+type Unit = { id: string; identifier: string; status?: string };
+type Charge = ChargeLite & { concept: string };
+type Pending = { id: string; unitId?: string; amount?: unknown; method?: string; reconciliationStatus?: string; reportedAt?: string };
 
-type Board = { id: string; name: string };
-type Unit = { id: string; identifier: string };
-type Charge = { id: string; concept: string; amount: number; dueDate?: string; status: string };
-type PaymentMethod = "TRANSFER" | "CARD" | "CASH" | "OTHER";
-type PendingPayment = { id: string; amount: number; method: PaymentMethod; reportedAt?: string };
-
-const METHODS: { value: PaymentMethod; label: string }[] = [
-  { value: "CASH", label: "Efectivo" },
-  { value: "TRANSFER", label: "Transferencia" },
-  { value: "CARD", label: "Tarjeta" },
-  { value: "OTHER", label: "Otro" },
+const METHODS = [
+  { value: "CASH", label: "Efectivo" }, { value: "TRANSFER", label: "Transferencia" },
+  { value: "CARD", label: "Tarjeta" }, { value: "OTHER", label: "Otro" },
 ];
+const list = <T,>(raw: any): T[] => (Array.isArray(raw) ? raw : raw?.content ?? []);
+const enc = encodeURIComponent;
 
-function money(n?: number) {
-  const v = typeof n === "number" ? n : 0;
-  return v.toLocaleString("es-MX", { style: "currency", currency: "MXN" });
-}
-
-function fmtDate(s?: string) {
-  if (!s) return "—";
-  try {
-    return new Date(s).toLocaleDateString("es-MX");
-  } catch {
-    return s;
-  }
-}
-
-export default function PagosOperador() {
-  const { me, token } = useApp();
+export default function OperatorPayments() {
+  const scope = useBoardScope("operativo");
+  const { orgId, boardId, boardName } = scope;
   const toast = useToast();
-  const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
+  const { width } = useWindowDimensions();
+  const wide = width >= 1024;
 
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [boardId, setBoardId] = useState("");
-  const [units, setUnits] = useState<Unit[]>([]);
+  const unitsSrc = useSource<Unit[]>(boardId ? `units:${boardId}` : null, async () =>
+    list<any>(await apiAuth(`/board/boards/${enc(boardId)}/units?includeInactive=true&size=500`, "GET"))
+      .map((u) => ({ id: String(u.id), identifier: String(u.identifier ?? ""), status: u.status })), "units");
+  const pendingSrc = useSource<Pending[]>(boardId ? `pending:${boardId}` : null, async () =>
+    list<Pending>(await apiAuth(`/billing/payments?orgId=${enc(orgId)}&boardId=${enc(boardId)}&reconciliationStatus=PENDING&size=50`, "GET")),
+  "payments pending");
+
+  const allUnits = unitsSrc.data ?? [];
+  const activeUnits = useMemo(() => allUnits.filter((u) => u.status !== "INACTIVE").sort((a, b) => naturalCompare(a.identifier, b.identifier)), [allUnits]);
+  const unitName = (id?: string) => allUnits.find((u) => u.id === id)?.identifier || "Unidad no encontrada";
+
   const [unitId, setUnitId] = useState("");
-  const [charges, setCharges] = useState<Charge[]>([]);
+  useEffect(() => { setUnitId(""); }, [boardId]);
+  const unit = activeUnits.find((u) => u.id === unitId) ?? null;
+
+  const chargesSrc = useSource<Charge[]>(unitId ? `charges:${unitId}` : null, async () =>
+    list<any>(await apiAuth(`/billing/charges?orgId=${enc(orgId)}&unitId=${enc(unitId)}&size=100&sortBy=dueDate&dir=ASC`, "GET"))
+      .map((c) => ({ ...c, id: String(c.id), concept: String(c.concept ?? "Cargo") })), "charges");
+  const charges = useMemo(() => openCharges(chargesSrc.data ?? []), [chargesSrc.data]);
+  const debt = useMemo(() => sumBalances(charges, charges.map((c) => c.id)), [charges]);
+
   const [selected, setSelected] = useState<string[]>([]);
   const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState<PaymentMethod>("CASH");
-  const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
-  const [receiptFileId, setReceiptFileId] = useState<string | null>(null);
-  const [receiptFileName, setReceiptFileName] = useState<string | null>(null);
-  const [uploadingReceipt, setUploadingReceipt] = useState(false);
-
-  const [loadingBoards, setLoadingBoards] = useState(true);
-  const [loadingUnits, setLoadingUnits] = useState(false);
-  const [loadingCharges, setLoadingCharges] = useState(false);
+  const [amountTouched, setAmountTouched] = useState(false);
+  const [method, setMethod] = useState("CASH");
+  const [receipt, setReceipt] = useState<AttachmentValue>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const resetForm = () => { setSelected([]); setAmount(""); setAmountTouched(false); setMethod("CASH"); setReceipt(null); setFormError(null); };
+  useEffect(resetForm, [unitId]);
 
-  useEffect(() => {
-    if (!orgId) return;
-    (async () => {
-      setLoadingBoards(true);
-      try {
-        const raw = await apiAuth(`/board/boards?page=0&size=1000&orgId=${encodeURIComponent(orgId)}`, "GET");
-        const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-        const arr: Board[] = list.map((b: any) => ({ id: String(b.id), name: String(b.name ?? b.id) }));
-        setBoards(arr);
-        if (arr.length && !boardId) setBoardId(arr[0].id);
-      } catch (e: any) {
-        setMsg(e.message ?? String(e));
-      } finally {
-        setLoadingBoards(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId]);
-
-  const loadPendingPayments = useCallback(async () => {
-    if (!boardId) return;
-    try {
-      const raw = await apiAuth(
-        `/billing/payments?orgId=${encodeURIComponent(orgId)}&boardId=${encodeURIComponent(boardId)}&reconciliationStatus=PENDING&size=50`,
-        "GET"
-      );
-      const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-      setPendingPayments(
-        list.map((p: any) => ({
-          id: String(p.id),
-          amount: Number(p.amount ?? 0),
-          method: p.method,
-          reportedAt: p.reportedAt,
-        }))
-      );
-    } catch {
-      setPendingPayments([]);
-    }
-  }, [boardId, orgId]);
-
-  useEffect(() => {
-    if (!boardId) return;
-    setUnitId("");
-    setCharges([]);
-    setSelected([]);
-    (async () => {
-      setLoadingUnits(true);
-      try {
-        const raw = await apiAuth(`/board/boards/${boardId}/units?includeInactive=false&size=500`, "GET");
-        const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-        setUnits(list.map((u: any) => ({ id: String(u.id), identifier: String(u.identifier) })));
-      } catch (e: any) {
-        setMsg(e.message ?? String(e));
-      } finally {
-        setLoadingUnits(false);
-      }
-    })();
-    loadPendingPayments();
-  }, [boardId, loadPendingPayments]);
-
-  const loadCharges = useCallback(async () => {
-    if (!unitId) return;
-    setLoadingCharges(true);
-    setSelected([]);
-    setAmount("");
-    setReceiptFileId(null);
-    setReceiptFileName(null);
-    try {
-      const raw = await apiAuth(
-        `/billing/charges?orgId=${encodeURIComponent(orgId)}&unitId=${encodeURIComponent(unitId)}&status=PENDING&size=100`,
-        "GET"
-      );
-      const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-      setCharges(
-        list.map((c: any) => ({
-          id: String(c.id),
-          concept: String(c.concept ?? ""),
-          amount: Number(c.amount ?? 0),
-          dueDate: c.dueDate,
-          status: c.status,
-        }))
-      );
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    } finally {
-      setLoadingCharges(false);
-    }
-  }, [unitId, orgId]);
-
-  useEffect(() => {
-    loadCharges();
-  }, [loadCharges]);
-
-  const [downloadingStatement, setDownloadingStatement] = useState(false);
-
-  const downloadStatementCsv = async () => {
-    if (!unitId) return;
-    setDownloadingStatement(true);
-    setMsg("");
-    try {
-      const url = `${BASE}/billing/account-statement/export/csv?orgId=${encodeURIComponent(orgId)}&unitId=${encodeURIComponent(unitId)}`;
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-      if (!res.ok) throw new Error(`No se pudo descargar el estado de cuenta (${res.status})`);
-      const fileName = `estado-cuenta-${unitId}.csv`;
-      if (Platform.OS === "web") {
-        const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(blobUrl);
-      } else {
-        const text = await res.text();
-        const fileUri = FileSystem.cacheDirectory + fileName;
-        await FileSystem.writeAsStringAsync(fileUri, text, { encoding: FileSystem.EncodingType.UTF8 });
-        if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(fileUri);
-      }
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    } finally {
-      setDownloadingStatement(false);
-    }
+  const suggested = sumBalances(charges, selected);
+  const choose = (ids: string[]) => {
+    setSelected(ids);
+    const s = sumBalances(charges, ids);
+    setAmount(s > 0 ? s.toFixed(2) : "");
   };
+  const toggle = (id: string) => choose(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
 
-  const [sendingReminder, setSendingReminder] = useState(false);
+  const amt = parseMoneyInput(amount);
+  const amountProblem = !amount.trim() ? "Escribe el monto recibido." : !(amt > 0) ? "Escribe un monto mayor que 0." : null;
+  const chargesProblem = selected.length === 0 ? "Elige al menos un cargo." : null;
+  const canUseFiles = scope.canUseFiles(boardId);
 
-  const sendPaymentReminder = async () => {
-    if (!unitId) return;
-    setSendingReminder(true);
-    setMsg("");
-    try {
-      await apiAuth(
-        `/billing/units/${unitId}/payment-reminder?orgId=${encodeURIComponent(orgId)}`,
-        "POST"
-      );
-      setMsg("Recordatorio enviado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    } finally {
-      setSendingReminder(false);
-    }
-  };
-
-  const toggleCharge = (id: string, chargeAmount: number) => {
-    setSelected((prev) => {
-      const isSelected = prev.includes(id);
-      const next = isSelected ? prev.filter((x) => x !== id) : [...prev, id];
-      const sum = charges
-        .filter((c) => next.includes(c.id))
-        .reduce((s, c) => s + c.amount, 0);
-      setAmount(sum > 0 ? String(sum) : "");
-      return next;
-    });
-  };
-
-  const pickAndUploadReceipt = async () => {
-    if (!unitId) return;
-    setUploadingReceipt(true);
-    setMsg("");
-    try {
-      const uploaded = await pickAndUploadFile({ orgId, purpose: "payment-receipt", unitId }, token, [
-        "image/png",
-        "image/jpeg",
-        "image/webp",
-        "application/pdf",
-      ]);
-      if (!uploaded) return; // canceló el picker
-      setReceiptFileId(uploaded.fileId);
-      setReceiptFileName(uploaded.fileName);
-      setMsg("Comprobante adjuntado ✅");
-    } catch (e: any) {
-      if (isUploadForbidden(e)) {
-        // S9-REV-03: en vez del error genérico, el motivo real (regla S9-06 del servidor).
-        toast.show(OPERATOR_UPLOAD_FORBIDDEN, "error");
-        return;
-      }
-      setMsg("Error subiendo comprobante: " + (e.message ?? String(e)));
-    } finally {
-      setUploadingReceipt(false);
-    }
-  };
-
-  const registrarPago = async () => {
-    setMsg("");
-    if (!unitId) {
-      setMsg("Selecciona una unidad");
-      return;
-    }
-    if (selected.length === 0) {
-      setMsg("Selecciona al menos un cargo a cubrir");
-      return;
-    }
-    const amt = Number(amount);
-    if (!amt || amt <= 0) {
-      setMsg("Escribe un monto válido");
-      return;
-    }
+  const submit = async () => {
+    setAmountTouched(true);
+    if (!unit || amountProblem || chargesProblem || submitting) return;
     setSubmitting(true);
+    setFormError(null);
     try {
-      await apiAuth(
-        `/billing/boards/${boardId}/payments?orgId=${encodeURIComponent(orgId)}`,
-        "POST",
-        { unitId, chargeIds: selected, amount: amt, method, receiptFileId: receiptFileId ?? undefined }
-      );
-      setMsg("Pago registrado ✅ Queda pendiente de conciliar por administración.");
-      setReceiptFileId(null);
-      setReceiptFileName(null);
-      await loadCharges();
-      await loadPendingPayments();
+      await apiAuth(`/billing/boards/${enc(boardId)}/payments?orgId=${enc(orgId)}`, "POST",
+        { unitId: unit.id, chargeIds: selected, amount: amt, method, receiptFileId: receipt?.fileId || undefined });
+      toast.show("Pago registrado. La administración lo confirmará.");
+      resetForm();
+      chargesSrc.reload();
+      pendingSrc.reload();
     } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      console.warn("[OperatorPayments] falló registrar pago", e?.status ?? "");
+      setFormError(e?.status === 403 ? "No tienes permiso para hacer este cambio."
+        : e?.status === 400 ? "Revisa los cargos y el monto: el servidor no aceptó el pago." : "No pudimos guardar. Inténtalo de nuevo.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: ui.bg }}
-      contentContainerStyle={{
-        padding: 20,
-        gap: 16,
-        ...(Platform.OS === "web" ? { alignItems: "center" } : {}),
-      }}
-    >
-      <View style={{ width: "100%", maxWidth: 720, gap: 16 }}>
-        <Card>
-          <Text style={{ fontSize: 18, fontWeight: "800", color: ui.text, marginBottom: 4 }}>
-            Registrar pago
-          </Text>
-          <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-            Reporta un pago recibido de un condómino. Queda pendiente de conciliar por administración.
-          </Text>
-        </Card>
+  /* ---------- recordatorio y estado de cuenta ---------- */
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderError, setReminderError] = useState(false);
+  const sendReminder = async () => {
+    if (!unit || reminderBusy) return;
+    setReminderBusy(true);
+    setReminderError(false);
+    try {
+      await apiAuth(`/billing/units/${enc(unit.id)}/payment-reminder?orgId=${enc(orgId)}`, "POST");
+      setReminderOpen(false);
+      toast.show("Recordatorio enviado");
+    } catch (e: any) {
+      console.warn("[OperatorPayments] falló recordatorio", e?.status ?? "");
+      setReminderError(true);
+    } finally {
+      setReminderBusy(false);
+    }
+  };
+  const [downloading, setDownloading] = useState(false);
+  const downloadStatement = async () => {
+    if (!unit) return;
+    setDownloading(true);
+    try {
+      await downloadAuthed(`/billing/account-statement/export/csv?orgId=${enc(orgId)}&unitId=${enc(unit.id)}`, `estado-de-cuenta-${unit.identifier}.csv`);
+    } catch (e: any) {
+      console.warn("[OperatorPayments] falló estado de cuenta", e?.status ?? "");
+      toast.show("No pudimos descargar el estado de cuenta.", "error");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
-        {!!msg && (
-          <Card tone={msg.includes("✅") ? "default" : "danger"}>
-            <Text style={{ color: msg.includes("✅") ? ui.success : ui.danger, fontSize: 12 }}>{msg}</Text>
-          </Card>
-        )}
-
-        <Card>
-          <Field label="Colonia">
-            {loadingBoards ? (
-              <ActivityIndicator color={ui.primary} />
-            ) : (
-              <Select value={boardId} onChange={setBoardId} options={boards.map((b) => ({ label: b.name, value: b.id }))} />
-            )}
-          </Field>
-
-          <Field label="Unidad">
-            {loadingUnits ? (
-              <ActivityIndicator color={ui.primary} />
-            ) : (
-              <Select
-                value={unitId}
-                onChange={setUnitId}
-                placeholder="Selecciona una unidad"
-                options={units.map((u) => ({ label: u.identifier, value: u.id }))}
-              />
-            )}
-          </Field>
-
-          {!!unitId && (
-            <View style={{ marginTop: 6 }}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  marginBottom: 6,
-                }}
-              >
-                <Text style={{ color: ui.text, fontWeight: "700", fontSize: 13 }}>
-                  Cargos pendientes
-                </Text>
-                <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
-                  {charges.length > 0 && (
-                    <Pressable onPress={sendPaymentReminder} disabled={sendingReminder}>
-                      <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>
-                        {sendingReminder ? "Enviando…" : "Enviar recordatorio por correo"}
-                      </Text>
-                    </Pressable>
-                  )}
-                  <Pressable onPress={downloadStatementCsv} disabled={downloadingStatement}>
-                    <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>
-                      {downloadingStatement ? "Descargando…" : "Descargar estado de cuenta (CSV)"}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-              {loadingCharges ? (
-                <ActivityIndicator color={ui.primary} />
-              ) : charges.length === 0 ? (
-                <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-                  Esta unidad no tiene cargos pendientes.
-                </Text>
-              ) : (
-                <View style={{ gap: 6 }}>
-                  {charges.map((c) => {
-                    const isSel = selected.includes(c.id);
-                    return (
-                      <Pressable
-                        key={c.id}
-                        onPress={() => toggleCharge(c.id, c.amount)}
-                        style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          borderWidth: 1,
-                          borderColor: isSel ? ui.primary : ui.borderSoft,
-                          backgroundColor: isSel ? ui.primarySoft : "transparent",
-                          borderRadius: 10,
-                          paddingHorizontal: 10,
-                          paddingVertical: 8,
-                        }}
-                      >
-                        <View>
-                          <Text style={{ color: ui.text, fontSize: 13, fontWeight: "600" }}>{c.concept}</Text>
-                          <Text style={{ color: ui.textMuted, fontSize: 11 }}>Vence: {fmtDate(c.dueDate)}</Text>
-                        </View>
-                        <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }}>{money(c.amount)}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-          )}
-
-          {!!unitId && (
-            <>
-              <Field label="Monto recibido">
-                <TextInput
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  placeholderTextColor={ui.textMuted}
-                  value={amount}
-                  onChangeText={setAmount}
-                  style={inputStyle}
-                />
-              </Field>
-
-              <Field label="Método">
-                <Select value={method} onChange={(v) => setMethod(v as PaymentMethod)} options={METHODS} />
-              </Field>
-
-              <Field label="Comprobante (opcional)">
-                <Pressable
-                  onPress={pickAndUploadReceipt}
-                  testID="payment-receipt-pick"
-                  disabled={uploadingReceipt}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                    backgroundColor: ui.bg,
-                    borderWidth: 1,
-                    borderColor: receiptFileId ? ui.success : ui.border,
-                    borderRadius: 8,
-                    paddingHorizontal: 10,
-                    paddingVertical: 10,
-                  }}
-                >
-                  {uploadingReceipt ? (
-                    <ActivityIndicator size="small" color={ui.primary} />
-                  ) : (
-                    <Text style={{ fontSize: 16 }}>📎</Text>
-                  )}
-                  <Text
-                    style={{
-                      color: receiptFileId ? ui.success : ui.textMuted,
-                      fontSize: 13,
-                      fontWeight: receiptFileId ? "700" : "400",
-                      flexShrink: 1,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {uploadingReceipt
-                      ? "Subiendo…"
-                      : receiptFileId
-                      ? receiptFileName ?? "Comprobante adjuntado"
-                      : "Adjuntar imagen o PDF del comprobante"}
-                  </Text>
-                </Pressable>
-              </Field>
-
-              <Pressable
-                onPress={registrarPago}
-                disabled={submitting}
-                style={{
-                  backgroundColor: submitting ? ui.borderSoft : ui.primary,
-                  paddingVertical: 12,
-                  borderRadius: 10,
-                  alignItems: "center",
-                  marginTop: 8,
-                }}
-              >
-                <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>
-                  {submitting ? "Registrando…" : "Registrar pago"}
-                </Text>
-              </Pressable>
-            </>
-          )}
-        </Card>
-
-        {pendingPayments.length > 0 && (
-          <Card>
-            <Text style={{ color: ui.text, fontWeight: "700", fontSize: 13, marginBottom: 8 }}>
-              Pagos registrados, esperando conciliación
-            </Text>
-            <View style={{ gap: 6 }}>
-              {pendingPayments.map((p) => (
-                <View
-                  key={p.id}
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    borderWidth: 1,
-                    borderColor: ui.borderSoft,
-                    borderRadius: 10,
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                  }}
-                >
-                  <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-                    {METHODS.find((m) => m.value === p.method)?.label ?? p.method} · {fmtDate(p.reportedAt)}
-                  </Text>
-                  <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }}>{money(p.amount)}</Text>
-                </View>
-              ))}
-            </View>
-          </Card>
-        )}
-      </View>
-    </ScrollView>
-  );
-}
-
-function Card({ children, tone = "default" }: { children: React.ReactNode; tone?: "default" | "danger" }) {
-  return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 16,
-        padding: 16,
-        backgroundColor: tone === "danger" ? "rgba(220,38,38,0.06)" : ui.surface,
-        gap: 10,
-        ...(Platform.OS === "web" ? ({ boxShadow: "0 8px 24px rgba(21,19,31,0.08)" } as any) : {}),
-      }}
-    >
-      {children}
-    </View>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: ui.textMuted, fontSize: 12, fontWeight: "600" }}>{label}</Text>
-      {children}
-    </View>
-  );
-}
-
-const inputStyle = {
-  backgroundColor: ui.bg,
-  borderWidth: 1,
-  borderColor: ui.border,
-  borderRadius: 8,
-  paddingHorizontal: 10,
-  paddingVertical: 10,
-  color: ui.text,
-  fontSize: 14,
-} as const;
-
-function Select({
-  value,
-  onChange,
-  options,
-  placeholder,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  options: { label: string; value: string }[];
-  placeholder?: string;
-}) {
-  if (Platform.OS === "web") {
+  /* ---------- tarjetas ---------- */
+  const chargesBlock = () => {
+    if (!unit) return null;
+    if (chargesSrc.error && !chargesSrc.data) {
+      return <ErrorState testID="op-payment-charges-error" compact message={`No pudimos cargar los cargos de ${unit.identifier}.`} onRetry={chargesSrc.reload} />;
+    }
+    if (!chargesSrc.data) return <View style={{ gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} width="100%" height={44} />)}</View>;
+    if (!charges.length) return <EmptyState testID="op-payment-no-charges" compact icon="checkmark-done-outline" title={`${unit.identifier} no tiene cargos pendientes.`} />;
     return (
-      <select
-        value={value}
-        onChange={(e) => onChange(e.currentTarget.value)}
-        style={{
-          padding: 10,
-          borderRadius: 8,
-          border: `1px solid ${ui.border}`,
-          backgroundColor: ui.bg,
-          color: ui.text,
-          fontSize: 14,
-        }}
-      >
-        {placeholder && <option value="">{placeholder}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <View testID="op-payment-charges" style={{ gap: space[1] }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text accessibilityRole="header" style={[type.label, { color: color.text.primary }]}>Cargos por cubrir</Text>
+          <Button testID="op-payment-select-all" label={selected.length === charges.length ? "Quitar selección" : "Seleccionar todos"} variant="ghost"
+            onPress={() => choose(selected.length === charges.length ? [] : charges.map((c) => c.id))} />
+        </View>
+        {charges.map((c) => {
+          const partial = c.status === "PARTIALLY_PAID";
+          return (
+            <Checkbox key={c.id} testID={`op-payment-charge-${c.id}`} checked={selected.includes(c.id)} onChange={() => toggle(c.id)}
+              label={`${c.concept}, saldo ${formatMoney(chargeBalance(c))}`}>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text numberOfLines={2} style={[type.bodyStrong, { color: color.text.primary }]}>{c.concept}</Text>
+                <Text style={[type.caption, { color: color.text.muted }]}>
+                  {c.dueDate ? `Vence el ${formatDate(c.dueDate)}` : "Sin fecha de vencimiento"}
+                  {partial ? ` · Pagado ${formatMoney(c.paidAmount)} de ${formatMoney(c.amount)}` : ""}
+                </Text>
+                <ChargeStatusBadge status={c.status} size="sm" testID={`op-payment-charge-status-${c.id}`} />
+              </View>
+              <MoneyText amount={chargeBalance(c)} testID={`op-payment-charge-balance-${c.id}`} />
+            </Checkbox>
+          );
+        })}
+        {chargesProblem && amountTouched ? <Text style={[type.caption, { color: color.feedback.error.fg }]}>{chargesProblem}</Text> : null}
+      </View>
     );
-  }
-  // Fallback simple para nativo: lista de pills
+  };
+
+  const formCard = (
+    <Card testID="op-payment-form" title="Registrar pago">
+      {unitsSrc.error && !unitsSrc.data ? (
+        <ErrorState compact testID="op-payment-units-error" message="No pudimos cargar las unidades." onRetry={unitsSrc.reload} />
+      ) : !unitsSrc.data ? <LoadingState variant="fields" rows={2} /> : (
+        <View style={{ gap: space[4] }}>
+          {formError ? <Banner tone="error" message={formError} testID="op-payment-error" /> : null}
+          <View style={{ gap: space[2] }}>
+            <Select label="Unidad" required testID="op-payment-unit" value={unitId} onChange={setUnitId} placeholder="Elige una unidad"
+              options={activeUnits.map((u) => ({ value: u.id, label: u.identifier }))} />
+            {unit && chargesSrc.data ? (
+              <View testID="op-payment-balance" style={{ flexDirection: "row", gap: space[2], alignItems: "center" }}>
+                {debt > 0 ? (
+                  <><Text style={[type.body, { color: color.text.secondary }]}>Debe</Text><MoneyText amount={debt} tone="debt" /></>
+                ) : <Text style={[type.body, { color: color.feedback.success.fg }]}>Al corriente</Text>}
+              </View>
+            ) : null}
+            {unit ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+                <Button testID="op-payment-reminder" label="Enviar recordatorio" icon="notifications-outline" variant="ghost"
+                  onPress={() => { setReminderError(false); setReminderOpen(true); }} />
+                <Button testID="op-payment-statement" label="Estado de cuenta (CSV)" icon="download-outline" variant="ghost"
+                  loading={downloading} onPress={downloadStatement} />
+              </View>
+            ) : null}
+          </View>
+          {chargesBlock()}
+          {unit && charges.length ? (
+            <>
+              <TextField label="Monto recibido" kind="money" required testID="op-payment-amount" value={amount} onChangeText={setAmount}
+                onBlur={() => setAmountTouched(true)} errorText={amountTouched ? amountProblem ?? undefined : undefined}
+                warningText={amt > suggested && suggested > 0 ? "El excedente quedará como saldo a favor de la unidad." : undefined}
+                helperText={`Suma de los cargos elegidos: ${formatMoney(suggested)}`} />
+              <Select label="Forma de pago" testID="op-payment-method" value={method} onChange={setMethod} options={METHODS} />
+              <AttachmentField label="Comprobante (opcional)" testID="payment-receipt-pick" value={receipt} onChange={setReceipt}
+                target={{ orgId, purpose: "payment-receipt", unitId: unit.id }} disabledReason={canUseFiles ? null : NO_TASKS_FILES} />
+              <Button testID="op-payment-submit" label="Registrar pago" icon="checkmark" onPress={submit} loading={submitting}
+                disabled={!!amountProblem || !!chargesProblem} fullWidth={!wide} />
+            </>
+          ) : null}
+        </View>
+      )}
+    </Card>
+  );
+
+  const pending = pendingSrc.data ?? [];
+  const pendingCard = (
+    <Card testID="op-payments-pending" padding="none" title={`Por confirmar · ${pending.length}`}>
+      {pendingSrc.error && !pendingSrc.data ? (
+        <ErrorState compact message="No pudimos cargar los pagos por confirmar." onRetry={pendingSrc.reload} />
+      ) : !pendingSrc.data ? <LoadingState rows={2} /> : pending.length === 0 ? (
+        <EmptyState compact icon="checkmark-done-outline" title="No hay pagos esperando confirmación." />
+      ) : (
+        <View>
+          {pending.map((p, i) => (
+            <ListRow key={p.id} testID={`op-payment-pending-${p.id}`} last={i === pending.length - 1}
+              title={unitsSrc.data ? unitName(p.unitId) : "—"}
+              subtitle={`${paymentMethodLabel(p.method)} · ${timeAgo(p.reportedAt)}`}
+              trailing={<MoneyText amount={p.amount} />} trailingSub={<ReconciliationBadge status={p.reconciliationStatus ?? "PENDING"} />} />
+          ))}
+        </View>
+      )}
+    </Card>
+  );
+
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {options.map((o) => (
-        <Pressable
-          key={o.value}
-          onPress={() => onChange(o.value)}
-          style={{
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderRadius: 999,
-            borderWidth: 1,
-            borderColor: value === o.value ? ui.primary : ui.border,
-            backgroundColor: value === o.value ? ui.primarySoft : "transparent",
-          }}
-        >
-          <Text style={{ color: value === o.value ? ui.primary : ui.text, fontSize: 12, fontWeight: "600" }}>
-            {o.label}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+    <Screen testID="op-payments" maxWidth={layout.contentMaxWidth}>
+      <Head><title>Pagos · condomina</title></Head>
+      <PageHeader title="Pagos" subtitle="Registra los pagos que recibes. La administración los confirma." actions={scope.actionsLeft} />
+      {scope.gate ?? (
+        <View style={{ gap: space[4] }}>
+          <FilesScopeBanner scope={scope} />
+          <View style={{ flexDirection: wide ? "row" : "column", gap: space[4], alignItems: wide ? "flex-start" : "stretch" }}>
+            <View style={{ flex: wide ? 7 : undefined, minWidth: 0 }}>{formCard}</View>
+            <View style={{ flex: wide ? 5 : undefined, minWidth: 0 }}>{pendingCard}</View>
+          </View>
+        </View>
+      )}
+      <Dialog visible={reminderOpen} testID="op-payment-reminder-dialog" title={`¿Enviar recordatorio a ${unit?.identifier ?? "la unidad"}?`}
+        onClose={() => setReminderOpen(false)}
+        primary={{ label: "Enviar", onPress: sendReminder, loading: reminderBusy, testID: "op-payment-reminder-confirm" }}
+        secondary={{ label: "Cancelar", onPress: () => setReminderOpen(false) }}>
+        <View style={{ gap: space[3] }}>
+          {reminderError ? <Banner tone="error" message="No pudimos enviar el recordatorio. Inténtalo más tarde." /> : null}
+          <Text style={[type.body, { color: color.text.secondary }]}>Le llegará un aviso de pago con su saldo pendiente.</Text>
+        </View>
+      </Dialog>
+    </Screen>
   );
 }

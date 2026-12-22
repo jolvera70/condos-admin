@@ -59,3 +59,5 @@ lib/staffPermissions.ts
 app/(operator)/configuracion.tsx
 theme/components/DataDisplay.tsx
 theme/components/Feedback.tsx
+app/(operator)/pagos.tsx
+lib/charges.ts
