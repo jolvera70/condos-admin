@@ -86,9 +86,17 @@ test("V-1 (5, 6): administrador — Dar acceso valida la contraseña, 409 con te
   await expect(page.getByTestId("unit-access-dialog")).not.toContainText("duplicate key");
   userStatus = 200;
   await page.getByTestId("unit-access-submit").click();
-  await expect(page.getByTestId("unit-access-error")).toContainText("La cuenta se creó, pero no pudimos vincularla a la unidad. Inténtalo de nuevo.");
+  const unlinked = "La cuenta ya se creó, pero falta vincularla a la unidad. Pulsa «Reintentar»";
+  await expect(page.getByTestId("unit-access-error")).toContainText(unlinked);
   const posts = a.calls.filter((c) => c.path === "/user/users").length;
   expect(a.calls.filter((c) => c.path === "/user/users").at(-1)!.body).toMatchObject({ email: "jorge@example.test", role: "CONDOMINO", provisionAccount: true, orgId: d.ORG });
+  // OC-REV-02: cerrar y reabrir conserva la cuenta creada; el reintento NO repite el POST (evita el 409 y la cuenta huérfana)
+  await page.getByTestId("unit-access-dialog").getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.getByTestId("unit-access-dialog")).toHaveCount(0);
+  await action(page, "un2", "unit-access-un2", true);
+  await expect(page.getByTestId("unit-access-error")).toContainText(unlinked);
+  await expect(page.getByTestId("unit-access-email")).toHaveValue("jorge@example.test");
+  await expect(page.getByTestId("unit-access-submit")).toContainText("Reintentar");
   putStatus = 200;
   await page.getByTestId("unit-access-submit").click(); // "Reintentar"
   await expect(page.getByTestId("toast")).toContainText("Acceso creado para Casa 2");

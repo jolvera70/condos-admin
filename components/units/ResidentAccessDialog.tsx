@@ -1,14 +1,17 @@
 // components/units/ResidentAccessDialog.tsx — UI-PERSONAL V-1 (solo admin): crear la cuenta del condómino de una unidad.
 // Separa lo que antes iba mezclado con los datos de la unidad. Paso 1: POST /user/users (rol CONDOMINO, contraseña
 // temporal validada con passwordProblem, S3-17). Paso 2: PUT /board/units/{id} con residentUserId y committeeMember.
-// Si falla el paso 2, "Reintentar" repite SOLO el paso 2 con el id ya creado.
-import React, { useEffect, useState } from "react";
+// Si falla el paso 2, "Reintentar" repite SOLO el paso 2 con el id ya creado. OC-REV-02: la cuenta creada y sin vincular se
+// recuerda por unidad (useRef del Dialog, que sigue montado al cerrarse) para que al reabrir no se repita el POST (409).
+import React, { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { Banner, Checkbox, Dialog, TextField, color, space, type } from "@/theme";
 import { apiAuth } from "../../lib/api";
 import { PASSWORD_HELP, passwordProblem } from "../../lib/passwordPolicy";
 import { emailProblem, fullNameProblem } from "../../lib/people";
 import type { UnitDto } from "../../lib/units";
+
+const UNLINKED_MSG = "La cuenta ya se creó, pero falta vincularla a la unidad. Pulsa «Reintentar»; si cierras, podrás hacerlo después desde «Dar acceso».";
 
 export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
   unit: UnitDto | null; orgId: string; onClose: () => void; onDone: () => void;
@@ -22,10 +25,13 @@ export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const unlinked = useRef(new Map<string, { userId: string; name: string; email: string }>());
   useEffect(() => {
     if (!unit) return;
-    setName(unit.ownerName ?? ""); setEmail(""); setPassword(""); setCommittee(false);
-    setTouched({}); setAttempted(false); setCreatedId(null); setSaving(false); setError(null);
+    const pending = unlinked.current.get(unit.id);
+    setName(pending?.name ?? unit.ownerName ?? ""); setEmail(pending?.email ?? ""); setPassword(""); setCommittee(false);
+    setTouched({}); setAttempted(false); setCreatedId(pending?.userId ?? null); setSaving(false);
+    setError(pending ? UNLINKED_MSG : null);
   }, [unit]);
 
   const cleanEmail = email.trim().toLowerCase();
@@ -53,6 +59,7 @@ export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
         userId = created?.id ? String(created.id) : null;
         if (!userId) throw Object.assign(new Error("sin id"), { status: 500, step: 1 });
         setCreatedId(userId);
+        unlinked.current.set(unit.id, { userId, name: name.replace(/\s+/g, " ").trim(), email: cleanEmail });
       }
     } catch (e: any) {
       console.warn("[ResidentAccessDialog] falló crear la cuenta", e?.status ?? "");
@@ -66,10 +73,11 @@ export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
       await apiAuth(`/board/units/${encodeURIComponent(unit.id)}`, "PUT", {
         identifier: unit.identifier, ownerName: unit.ownerName || undefined, residentUserId: userId, committeeMember: committee,
       });
+      unlinked.current.delete(unit.id);
       onDone();
     } catch (e: any) {
       console.warn("[ResidentAccessDialog] falló vincular la cuenta", e?.status ?? "");
-      setError("La cuenta se creó, pero no pudimos vincularla a la unidad. Inténtalo de nuevo.");
+      setError(UNLINKED_MSG);
     } finally {
       setSaving(false);
     }

@@ -25,7 +25,7 @@ export function OperatorBoardPicker({ ob, testID = "op-board-picker" }: { ob: Op
   };
   return (
     <View ref={anchor} collapsable={false}>
-      <Button testID={testID} icon="business-outline" variant="secondary" label={name}
+      <Button testID={testID} icon="chevron-down" iconPosition="right" variant="secondary" label={name}
         accessibilityLabel={`Condominio: ${name}. Cambiar`} onPress={show} />
       <Menu visible={!!open} onClose={() => setOpen(null)} testID="op-board-menu"
         anchor={open === "sheet" ? "sheet" : "top-right"} at={open && open !== "sheet" ? open : undefined}

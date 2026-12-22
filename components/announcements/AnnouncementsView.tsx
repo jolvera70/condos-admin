@@ -7,7 +7,7 @@ import { View } from "react-native";
 import { Banner, Button, Card, Dialog, EmptyState, ErrorState, LoadingState, PageHeader, Tabs, space, useToast } from "@/theme";
 import { AnnouncementCard } from "./AnnouncementCard";
 import { AnnouncementDto, AnnouncementFormDialog } from "./AnnouncementFormDialog";
-import { BoardForbidden } from "../boards/useBoardScope";
+import { BoardForbidden, filesScopeText } from "../boards/useBoardScope";
 import { ActionsButton, RowMenu, useRowMenu } from "../boards/RowMenu";
 import type { ViewHeader } from "../boards/ScopedScreen";
 import { apiAuth } from "../../lib/api";
@@ -85,7 +85,7 @@ export function AnnouncementsView({ orgId, boardId, boardName, mode, canUseFiles
     return (
       <View style={{ gap: space[4] }}>
         {mode === "operativo" && !canUseFiles ? (
-          <Banner testID="op-files-scope-banner" tone="info" message={`En ${boardName} no tienes tareas asignadas: puedes registrar, pero no adjuntar ni abrir archivos.`} />
+          <Banner testID="op-files-scope-banner" tone="info" message={filesScopeText(boardName)} />
         ) : null}
         {seeArchived && (archived.length > 0 || tab === "archived") ? (
           <Tabs<Tab> value={tab} onChange={(v) => router.setParams({ tab: v } as any)} items={[

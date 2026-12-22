@@ -1,6 +1,6 @@
 // app/(operator)/pagos.tsx — UI-PERSONAL OP-3 (ui-op-cond.md): registrar en ventanilla lo que paga un condómino; la
-// administración lo confirma. Corrige los cargos que no aparecían (vencidos y parciales: se piden sin `status` y se
-// filtran aquí) y el monto sugerido (suma SALDOS, no montos). Recordatorio con confirmación, CSV con downloadAuthed y
+// administración lo confirma. Corrige los cargos que no aparecían (vencidos y parciales: se pide cada estado abierto
+// por separado, OC-REV-01) y el monto sugerido (suma SALDOS, no montos). Recordatorio con confirmación, CSV con downloadAuthed y
 // comprobante con AttachmentField (S9-07). Condominio del selector compartido del operativo (OC-5).
 import Head from "expo-router/head";
 import React, { useEffect, useMemo, useState } from "react";
@@ -13,7 +13,7 @@ import {
 import { AttachmentField, type AttachmentValue } from "../../components/files/AttachmentField";
 import { FilesScopeBanner, NO_TASKS_FILES, useBoardScope } from "../../components/boards/useBoardScope";
 import { apiAuth } from "../../lib/api";
-import { ChargeLite, chargeBalance, naturalCompare, openCharges, parseMoneyInput, sumBalances } from "../../lib/charges";
+import { ChargeLite, OPEN_CHARGE_STATUSES, chargeBalance, naturalCompare, openCharges, parseMoneyInput, sumBalances } from "../../lib/charges";
 import { downloadAuthed } from "../../lib/download";
 import { useSource } from "../../lib/useSource";
 
@@ -50,9 +50,15 @@ export default function OperatorPayments() {
   useEffect(() => { setUnitId(""); }, [boardId]);
   const unit = activeUnits.find((u) => u.id === unitId) ?? null;
 
-  const chargesSrc = useSource<Charge[]>(unitId ? `charges:${unitId}` : null, async () =>
-    list<any>(await apiAuth(`/billing/charges?orgId=${enc(orgId)}&unitId=${enc(unitId)}&size=100&sortBy=dueDate&dir=ASC`, "GET"))
-      .map((c) => ({ ...c, id: String(c.id), concept: String(c.concept ?? "Cargo") })), "charges");
+  // OC-REV-01: GET /billing/charges acepta un solo `status`. Sin status y con size=100 una unidad con más de 100 cargos
+  // perdía los saldos recientes; por eso se pide cada estado abierto en paralelo y se unen (sin duplicados por id).
+  const chargesSrc = useSource<Charge[]>(unitId ? `charges:${unitId}` : null, async () => {
+    const pages = await Promise.all(OPEN_CHARGE_STATUSES.map((st) =>
+      apiAuth(`/billing/charges?orgId=${enc(orgId)}&unitId=${enc(unitId)}&status=${st}&size=100&sortBy=dueDate&dir=ASC`, "GET")));
+    const byId = new Map<string, Charge>();
+    pages.flatMap((raw) => list<any>(raw)).forEach((c) => byId.set(String(c.id), { ...c, id: String(c.id), concept: String(c.concept ?? "Cargo") }));
+    return [...byId.values()];
+  }, "charges");
   const charges = useMemo(() => openCharges(chargesSrc.data ?? []), [chargesSrc.data]);
   const debt = useMemo(() => sumBalances(charges, charges.map((c) => c.id)), [charges]);
 

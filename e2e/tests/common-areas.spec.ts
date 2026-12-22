@@ -40,7 +40,7 @@ test("V-4 (1, 2, 3, 7): operativo — 'Hoy' en CDMX en una sola petición, tope 
   await page.getByTestId("reservations-period").selectOption("next7");
   // desconocida sin id, cancelada con su badge
   await page.getByTestId("reservations-status").selectOption("all");
-  await expect(table).toContainText("Unidad no encontrada");
+  await expect(table).toContainText(/no encontrada/i);
   await expect(page.getByTestId("reservation-status-r3").or(table.getByText("Cancelada")).first()).toBeVisible();
   await page.getByTestId("reservations-status").selectOption("confirmed");
   await noInternals(page);

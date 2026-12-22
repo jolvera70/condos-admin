@@ -105,7 +105,11 @@ export function staffApi(role: d.Role, over: ApiMap = {}) {
     [`GET /board/boards/${T}`]: { body: boardList[0] },
     [`GET /board/boards/${T}/units`]: { body: page(units) },
     [`GET /board/boards/${A}/units`]: { body: page([]) },
-    "GET /billing/charges": rec(200, page(charges)),
+    // como el servidor: `status` filtra (un solo valor por petición)
+    "GET /billing/charges": (route: Route) => {
+      const st = new URL(route.request().url()).searchParams.get("status");
+      return rec(200, page(st ? charges.filter((c) => c.status === st) : charges))(route);
+    },
     "GET /billing/payments": { body: page(pendingPayments) },
     [`GET /billing/boards/${T}/expenses`]: rec(200, page(expenses)),
     [`GET /billing/boards/${A}/expenses`]: rec(200, page([])),

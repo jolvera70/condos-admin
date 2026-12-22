@@ -10,7 +10,7 @@ import {
   useToast, FilterBar,
 } from "@/theme";
 import { ExpenseFormDialog } from "./ExpenseFormDialog";
-import { BoardForbidden } from "../boards/useBoardScope";
+import { BoardForbidden, filesScopeText } from "../boards/useBoardScope";
 import { RowMenu, useRowMenu } from "../boards/RowMenu";
 import type { ViewHeader } from "../boards/ScopedScreen";
 import { FileLink } from "../files/FileLink";
@@ -100,7 +100,7 @@ export function ExpensesView({ orgId, boardId, boardName, mode, canUseFiles, hea
     return (
       <View style={{ gap: space[4] }}>
         {mode === "operativo" && !canUseFiles ? (
-          <Banner testID="op-files-scope-banner" tone="info" message={`En ${boardName} no tienes tareas asignadas: puedes registrar, pero no adjuntar ni abrir archivos.`} />
+          <Banner testID="op-files-scope-banner" tone="info" message={filesScopeText(boardName)} />
         ) : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
           <KpiCard testID="expenses-kpi-total" label={`Egresos de ${month}`} icon="wallet-outline" value={formatMoney(kpis.total)} loading={!src.data} />

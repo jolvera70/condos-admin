@@ -1,6 +1,6 @@
 // lib/charges.ts — UI-PERSONAL (ui-op-cond.md OP-3): cargos por cubrir de una unidad en ventanilla.
 // Corrección: antes se pedía status=PENDING y los cargos OVERDUE y PARTIALLY_PAID no aparecían; además el monto
-// sugerido sumaba `amount` y cobraba de más en los parciales. Ahora se pide sin status y se filtra aquí.
+// sugerido sumaba `amount` y cobraba de más en los parciales. Ahora se pide cada estado abierto por separado (OC-REV-01) y se filtra aquí.
 import { toNumber } from "@/theme";
 
 export type ChargeLite = { id: string; concept?: string | null; amount?: unknown; paidAmount?: unknown; dueDate?: string | null; status?: string | null };

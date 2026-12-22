@@ -74,10 +74,12 @@ export function BoardForbidden() {
 }
 
 /** §3.2: el operativo puede registrar en todos los condominios, pero solo usar archivos donde tiene tareas. */
+/** OC-REV-08: un solo texto para el Banner de alcance de archivos del operativo. */
+export const filesScopeText = (boardName: string) => `En ${boardName} no tienes tareas asignadas: puedes registrar, pero no adjuntar ni abrir archivos.`;
+
 export function FilesScopeBanner({ scope }: { scope: BoardScope }) {
   if (scope.role !== "operativo" || !scope.boardId || scope.canUseFiles(scope.boardId)) return null;
-  return <Banner testID="op-files-scope-banner" tone="info"
-    message={`En ${scope.boardName} no tienes tareas asignadas: puedes registrar, pero no adjuntar ni abrir archivos.`} />;
+  return <Banner testID="op-files-scope-banner" tone="info" message={filesScopeText(scope.boardName)} />;
 }
 
 /** Texto de S9-07 para el AttachmentField deshabilitado. */

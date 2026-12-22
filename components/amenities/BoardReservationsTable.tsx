@@ -44,6 +44,8 @@ export function BoardReservationsTable({ boardId, amenities, amenityFilter, onAm
     return map;
   }, "reservation units");
   const unitName = (id?: string | null) => (unitsSrc.error && !unitsSrc.data ? "—" : (id && unitsSrc.data?.[id]) || (unitsSrc.data ? "Unidad no encontrada" : "—"));
+  // OC-REV-06: en la columna "Unidad" basta "No encontrada" (el texto largo se cortaba a 1366 px)
+  const unitCell = (id?: string | null) => { const n = unitName(id); return n === "Unidad no encontrada" ? "No encontrada" : n; };
   const amenityName = (id?: string | null) => amenities.find((a) => a.id === id)?.name || "Área común";
 
   const [cancelledLocal, setCancelledLocal] = useState<Set<string>>(new Set());
@@ -91,7 +93,7 @@ export function BoardReservationsTable({ boardId, amenities, amenityFilter, onAm
             </View>
           ) },
           { key: "amenity", header: "Área", flex: 1.3, render: (r) => <Text numberOfLines={1} style={[type.body, { color: color.text.primary }]}>{amenityName(r.amenityId)}</Text> },
-          { key: "unit", header: "Unidad", flex: 1.2, render: (r) => <Text numberOfLines={1} style={[type.body, { color: color.text.secondary }]}>{unitName(r.unitId)}</Text> },
+          { key: "unit", header: "Unidad", flex: 1.2, render: (r) => <Text numberOfLines={1} style={[type.body, { color: color.text.secondary }]}>{unitCell(r.unitId)}</Text> },
           { key: "people", header: "Personas", flex: 0.8, align: "right", render: (r) => <Text style={[type.body, { color: color.text.secondary }]}>{r.peopleCount ?? "—"}</Text> },
           { key: "note", header: "Nota", flex: 1.3, render: (r) => <Text numberOfLines={1} style={[type.body, { color: r.note ? color.text.secondary : color.text.muted }]}>{r.note || "—"}</Text> },
           { key: "status", header: "Estado", flex: 1.1, render: (r) => <StatusBadge status={reservationDisplayStatus(r, today)} map={reservationStatus} size="sm" testID={`reservation-status-${r.id}`} /> },

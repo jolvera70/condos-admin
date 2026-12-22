@@ -19,9 +19,10 @@ test("OP-3 (1, 2, 3, 6): vencidos y parciales con su saldo, monto = suma de sald
   await page.getByTestId("op-payment-unit").selectOption("un1");
   await expect(page.getByTestId("op-payment-charges")).toBeVisible();
   // la petición de cargos ya no lleva status=PENDING
-  const q = a.calls.find((c) => c.path === "/billing/charges")!.query;
-  expect(q).toContain("unitId=un1");
-  expect(q).not.toContain("status=");
+  // OC-REV-01: una petición por estado abierto (el servidor acepta un solo status)
+  const qs = a.calls.filter((c) => c.path === "/billing/charges").map((c) => new URLSearchParams(c.query));
+  expect(qs.map((q) => q.get("status")).sort()).toEqual(["OVERDUE", "PARTIALLY_PAID", "PENDING"]);
+  for (const q of qs) expect(q.get("unitId")).toBe("un1");
   // vencido primero, luego el parcial y el pendiente; nada pagado ni cancelado
   const ids = await page.locator("[data-testid^='op-payment-charge-'][role='checkbox']").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(ids).toEqual(["op-payment-charge-ch1", "op-payment-charge-ch2", "op-payment-charge-ch3"]);
@@ -95,4 +96,30 @@ test("OP-3: error de cargos con Reintentar y unidad sin cargos", async ({ page }
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByTestId("op-payment-no-charges")).toContainText("Casa 1 no tiene cargos pendientes.");
   await expect(page.getByTestId("op-payment-balance")).toContainText("Al corriente");
+});
+
+test("OC-REV-01: una unidad con más de 100 cargos pagados sigue mostrando sus saldos abiertos recientes", async ({ page }) => {
+  // 150 cargos pagados viejos + 2 abiertos recientes; el servidor simulado pagina a `size` y filtra por `status`
+  const paid = Array.from({ length: 150 }, (_, i) => ({
+    id: `old${i}`, unitId: "un1", concept: `Cuota vieja ${i}`, amount: "100.00", paidAmount: "100.00",
+    dueDate: new Date(Date.UTC(2014, 0, 10 + i * 30)).toISOString(), status: "PAID",
+  }));
+  const open2 = [
+    { id: "new1", unitId: "un1", concept: "Cuota noviembre 2026", amount: "1200.00", paidAmount: "0.00", dueDate: "2026-11-10T06:00:00Z", status: "OVERDUE" },
+    { id: "new2", unitId: "un1", concept: "Cuota diciembre 2026", amount: "1200.00", paidAmount: "0.00", dueDate: "2026-12-10T06:00:00Z", status: "PENDING" },
+  ];
+  const all = [...paid, ...open2];
+  await open(page, { "GET /billing/charges": (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    const size = Number(q.get("size") ?? 50);
+    const asc = (q.get("dir") ?? "DESC") === "ASC";
+    const rows = all.filter((c) => !q.get("status") || c.status === q.get("status"))
+      .sort((x, y) => (asc ? 1 : -1) * x.dueDate.localeCompare(y.dueDate)).slice(0, size);
+    return route.fulfill({ json: { content: rows, totalElements: rows.length } });
+  } });
+  await page.getByTestId("op-payment-unit").selectOption("un1");
+  await expect(page.getByTestId("op-payment-charges")).toBeVisible();
+  const ids = await page.locator("[data-testid^='op-payment-charge-'][role='checkbox']").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+  expect(ids).toEqual(["op-payment-charge-new1", "op-payment-charge-new2"]);
+  await expect(page.getByTestId("op-payment-balance")).toContainText("$2,400.00");
 });
