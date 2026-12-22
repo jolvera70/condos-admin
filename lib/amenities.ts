@@ -18,7 +18,8 @@ export const MAX_RANGE_DAYS = 92;
 
 export function addDays(iso: string, n: number): string {
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+  const t = new Date(Date.UTC(y, m - 1, d + n)); // aritmética de calendario en UTC: no depende de la zona del dispositivo
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${String(t.getUTCDate()).padStart(2, "0")}`;
 }
 export function daysBetween(from: string, to: string): number {
   const p = (s: string) => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d); };
