@@ -11,6 +11,7 @@ import {
   Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, KpiCard, LoadingState, PageHeader, Screen,
   color, formatMoney, layout, radius, space, type, webFocus,
 } from "@/theme";
+import { CollectionBar } from "../../components/boards/CollectionBar";
 import { PaymentInfoChangesBanner } from "../../components/PaymentInfoChangesBanner";
 import { apiAuth } from "../../lib/api";
 import {
@@ -20,20 +21,6 @@ import {
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
 import type { BillingSummary } from "../../lib/types/api";
-
-/** Barra de cobranza: índigo-600 de 8 px sobre cantera-100, con el porcentaje a la derecha. */
-function CollectionBar({ value, name }: { value: number; name: string }) {
-  const pct = Math.max(0, Math.min(100, value));
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], width: "100%" }}>
-      <View accessibilityRole="progressbar" aria-label={`Cobranza de ${name}`} accessibilityValue={{ min: 0, max: 100, now: Math.round(pct) }}
-        style={{ flex: 1, height: 8, borderRadius: radius.pill, backgroundColor: color.bg.sunken, overflow: "hidden" }}>
-        <View style={{ width: `${pct}%`, height: "100%", backgroundColor: color.action.primary }} />
-      </View>
-      <Text style={[type.caption, { color: color.text.secondary, minWidth: 44, textAlign: "right", fontVariant: ["tabular-nums"] }]}>{`${Math.round(pct)} %`}</Text>
-    </View>
-  );
-}
 
 /** Selector de periodo: mes anterior / siguiente (no pasa del mes actual). */
 function PeriodSelect({ period, max, onChange }: { period: string; max: string; onChange: (p: string) => void }) {

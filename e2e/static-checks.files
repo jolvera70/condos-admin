@@ -36,3 +36,9 @@ app/(company)/reports.tsx
 components/reports/Bars.tsx
 lib/reports.ts
 lib/csv.ts
+# UI-CONDOMINIOS: Condominios (directorio con estado y accesos)
+app/(company)/boards.tsx
+components/boards/CollectionBar.tsx
+components/boards/BoardFormDialog.tsx
+lib/boards.ts
+lib/useSource.ts

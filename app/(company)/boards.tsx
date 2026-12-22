@@ -1,1424 +1,376 @@
 // app/(company)/boards.tsx
-import { Picker } from "@react-native-picker/picker";
-import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+// UI-CONDOMINIOS (team/sprints/condominios-ui.md, Parte A): directorio de condominios con su estado del mes y
+// accesos. "¿Cuál de mis condominios necesita algo y cómo entro rápido a él?". Tres fuentes en paralelo
+// (board/boards una vez con archivados, billing/stats/summary del mes y board/reports a hoy), unidas por boardId
+// en lib/boards.ts. Buscar, ordenar y cambiar de pestaña son locales. Un menú por condominio lleva a sus secciones;
+// el ADMINISTRADOR además da de alta, edita, archiva (con confirmación) y activa. El SUPERVISOR ve sus condominios
+// (lo filtra el servidor, S7-01/S7-05) sin alta, edición, supervisor ni archivar. La organización es la del JWT.
+import { Ionicons } from "@expo/vector-icons";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import Head from "expo-router/head";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Dimensions, Pressable, Text, useWindowDimensions, View } from "react-native";
 import {
-  ActionSheetIOS,
-  ActivityIndicator,
-  FlatList,
-  Image,
-  Platform,
-  Pressable,
-  SafeAreaView,
-  Text,
-  TextInput,
-  View,
-  useWindowDimensions
-} from "react-native";
+  Badge, Banner, Button, Card, DataTable, Dialog, EmptyState, ErrorState, IconButton, LoadingState, Menu, PageHeader,
+  Screen, Select, Skeleton, Tabs, TextField, color, layout, space, type, useToast, webFocus,
+  type MenuItem,
+} from "@/theme";
+import { BoardFormDialog } from "../../components/boards/BoardFormDialog";
+import { CollectionBar } from "../../components/boards/CollectionBar";
 import { apiAuth } from "../../lib/api";
-import { Role, highestRoleInOrg } from "../../lib/rbac";
+import { currentPeriod, periodLabel, periodMonth } from "../../lib/billingStats";
+import {
+  BOARD_SORTS, BoardItem, BoardSort, BoardVm, BoardWorkDto, isBoardSort, joinBoardRows, matchesBoard, percentOrDash,
+  sortBoards, toBoardItems,
+} from "../../lib/boards";
+import { highestRoleInOrg } from "../../lib/rbac";
+import { periodRange } from "../../lib/reports";
 import { useApp } from "../../lib/store";
-const condosLogo = require("../../assets/images/iconCondos.png");
+import type { BillingSummary } from "../../lib/types/api";
+import { useSource } from "../../lib/useSource";
 
-/* ========= Tema Condos / Lokaly (oscuro) ========= */
-const ui = {
-  bg: "#FBF1E1",
-  bgSoft: "#FFFFFF",
-  surface: "#FFFFFF",
-  card: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  danger: "#DC2626",
-};
+type Tab = "active" | "archived";
+const MENU_WIDTH = 260;
 
-/** Backend sólo maneja ACTIVE / ARCHIVED */
-type BoardStatus = "ACTIVE" | "ARCHIVED";
-
-type Board = {
-  id: string;
-  orgId: string;
-  name: string;
-  description?: string;
-  supervisorUserId?: string;
-  supervisorName?: string;
-  createdAt?: string;
-  updatedAt?: string;
-  status?: BoardStatus;
-};
-
-type Tenant = {
-  orgId: string;
-  name?: string;
-  slug?: string;
-};
-
-type SupervisorOpt = {
-  id: string;
-  fullName?: string;
-  email: string;
-};
-
-/* ========= Helpers de tenant/nombres ========= */
-const normalizeTenant = (raw: any): Tenant => ({
-  orgId: String(raw.orgId ?? raw.id ?? ""),
-  name:
-      raw.name ??
-      raw.displayName ??
-      raw.companyName ??
-      raw.orgName ??
-      raw.title ??
-      raw.slug ??
-      undefined,
-  slug: raw.slug ?? undefined,
-});
-
-function labelOfTenant(t: Tenant) {
-  const pretty =
-      t.name && t.name !== t.orgId
-          ? t.name
-          : t.slug ?? "Mi organización";
-  return t.slug && pretty !== t.slug ? `${pretty} (${t.slug})` : pretty;
+/** Menú anclado debajo (o arriba) del botón, sin salirse de la ventana. */
+function placeMenu(r: { x: number; y: number; w: number; h: number }, items: number) {
+  const win = Dimensions.get("window");
+  const height = items * layout.minTouch + 64;
+  const below = r.y + r.h + 4;
+  const top = below + height <= win.height - space[2] ? below : Math.max(space[2], r.y - height - 4);
+  const left = Math.min(Math.max(space[2], r.x + r.w - MENU_WIDTH), win.width - MENU_WIDTH - space[2]);
+  return { top, left };
 }
 
-/* ========= Breakpoints ========= */
-const useBreakpoints = () => {
-  const { width } = useWindowDimensions();
-  return {
-    width,
-    isPhone: width < 768,
-    isTablet: width >= 768 && width < 1024,
-    isDesktop: width >= 1024,
-  };
-};
-
-/* ========= Select adaptativo (web / iOS ActionSheet / Android Picker) ========= */
-type Option<T extends string> = { label: string; value: T };
-function Select<T extends string>({
-                                    value,
-                                    options,
-                                    onChange,
-                                    minWidth = 160,
-                                    testID,
-                                  }: {
-  value: T;
-  options: Option<T>[];
-  onChange: (v: T) => void;
-  minWidth?: number;
-  testID?: string;
-}) {
-  if (Platform.OS === "web") {
-    return (
-        <select
-            data-testid={testID}
-            value={value}
-            onChange={(e) => onChange(e.currentTarget.value as T)}
-            style={{
-              minWidth,
-              padding: 10,
-              borderRadius: 999,
-              border: `1px solid ${ui.border}` as any,
-              background: ui.bgSoft,
-              color: ui.text,
-              fontSize: 13,
-            }}
-        >
-          {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-          ))}
-        </select>
-    );
-  }
-
-  if (Platform.OS === "ios") {
-    const current =
-        options.find((o) => o.value === value)?.label ?? String(value);
-    return (
-        <Pressable
-            testID={testID}
-            onPress={() => {
-              ActionSheetIOS.showActionSheetWithOptions(
-                  {
-                    options: [...options.map((o) => o.label), "Cancelar"],
-                    cancelButtonIndex: options.length,
-                    userInterfaceStyle: "dark",
-                  },
-                  (idx) => {
-                    if (idx != null && idx >= 0 && idx < options.length)
-                      onChange(options[idx].value);
-                  }
-              );
-            }}
-            style={{
-              minWidth,
-              borderWidth: 1,
-              borderColor: ui.border,
-              borderRadius: 999,
-              paddingVertical: 10,
-              paddingHorizontal: 14,
-              backgroundColor: ui.bgSoft,
-            }}
-        >
-          <Text style={{ fontWeight: "600", color: ui.text }}>{current}</Text>
-        </Pressable>
-    );
-  }
-
-  // Android
+/** Celda pulsable que lleva a otra pantalla (role link, 44 px, foco visible). */
+function CellLink({ testID, label, onPress, children }: { testID: string; label: string; onPress: () => void; children: React.ReactNode }) {
   return (
-      <View
-          testID={testID}
-          style={{
-            minWidth,
-            borderWidth: 1,
-            borderColor: ui.border,
-            borderRadius: 999,
-            overflow: "hidden",
-            backgroundColor: ui.bgSoft,
-            height: 44,
-            justifyContent: "center",
-          }}
-      >
-        <Picker
-            selectedValue={value}
-            onValueChange={(v) => onChange(v as T)}
-            mode="dropdown"
-            style={{ height: 44, width: "100%", color: ui.text }}
-            dropdownIconColor={ui.text}
-        >
-          {options.map((o) => (
-              <Picker.Item key={o.value} label={o.label} value={o.value} />
-          ))}
-        </Picker>
-      </View>
+    <Pressable testID={testID} onPress={onPress} accessibilityRole="link" accessibilityLabel={label}
+      style={(s: any) => [{ minHeight: layout.minTouch, justifyContent: "center", width: "100%", borderRadius: 6 }, webFocus(!!s.focused)]}>
+      {children}
+    </Pressable>
   );
 }
 
-/* ========= UI helpers ========= */
-function PillButton({
-                      label,
-                      onPress,
-                      disabled,
-                      tone = "primary",
-                      size = "md",
-                      style,
-                      testID,
-                    }: {
-  label: string;
-  testID?: string;
-  onPress: () => void;
-  disabled?: boolean;
-  tone?: "primary" | "secondary" | "warning" | "danger";
-  size?: "sm" | "md";
-  style?: any;
-}) {
-  const palette = {
-    primary: { bg: "#5B4CE0", fg: "#FFFFFF" },
-    secondary: { bg: "rgba(21,19,31,0.06)", fg: ui.text },
-    warning: { bg: "rgba(217,119,6,0.12)", fg: "#A16207" },
-    danger: { bg: "rgba(220,38,38,0.10)", fg: "#B91C1C" },
-  } as const;
-  const p = palette[tone];
-  const pv = size === "sm" ? 7 : 9;
-  const ph = size === "sm" ? 12 : 14;
-  const fs = size === "sm" ? 11 : 13;
-
-  return (
-      <Pressable
-          testID={testID}
-          disabled={disabled}
-          onPress={onPress}
-          style={({ pressed }) => [
-            {
-              backgroundColor: p.bg,
-              borderRadius: 999,
-              paddingVertical: pv,
-              paddingHorizontal: ph,
-              opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
-            },
-            style,
-          ]}
-      >
-        <Text style={{ color: p.fg, fontWeight: "600", fontSize: fs }}>
-          {label}
-        </Text>
-      </Pressable>
-  );
-}
-
-function StatusBadge({ status }: { status: BoardStatus }) {
-  const palette: Record<BoardStatus, { bg: string; fg: string; label: string }> =
-      {
-        ACTIVE: {
-          bg: "rgba(22,163,74,0.14)",
-          fg: "#15803D",
-          label: "ACTIVO",
-        },
-        ARCHIVED: {
-          bg: "rgba(107,114,128,0.14)",
-          fg: "#4B5563",
-          label: "ARCHIVADO",
-        },
-      };
-  const p = palette[status] ?? palette.ACTIVE;
-  return (
-      <View
-          style={{
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            borderRadius: 999,
-            backgroundColor: p.bg,
-          }}
-      >
-        <Text style={{ color: p.fg, fontWeight: "700", fontSize: 11 }}>
-          {p.label}
-        </Text>
-      </View>
-  );
-}
-
-function MetricCard({
-                      label,
-                      value,
-                    }: {
-  label: string;
-  value: number | string;
-}) {
-  return (
-      <View
-          style={{
-            flex: 1,
-            minWidth: 90,
-            paddingVertical: 10,
-            paddingHorizontal: 12,
-            borderRadius: 14,
-            borderWidth: 1,
-            borderColor: ui.border,
-            backgroundColor: ui.bgSoft,
-          }}
-      >
-        <Text
-            style={{
-              color: ui.textMuted,
-              fontSize: 11,
-              marginBottom: 4,
-            }}
-        >
-          {label}
-        </Text>
-        <Text
-            style={{
-              color: ui.text,
-              fontWeight: "800",
-              fontSize: 18,
-            }}
-        >
-          {value}
-        </Text>
-      </View>
-  );
-}
-
-/* ========= Pantalla ========= */
 export default function BoardsCompany() {
-  const { me, logout } = useApp();
   const router = useRouter();
-  const { width, isPhone, isTablet, isDesktop } = useBreakpoints();
+  const toast = useToast();
+  const params = useLocalSearchParams<{ tab?: string; sort?: string }>();
+  const { me } = useApp();
+  const { width } = useWindowDimensions();
+  const isMobile = width < layout.breakpointMobile;
 
-  // Layout base
-  const maxW = isDesktop ? 1100 : isTablet ? 880 : width;
-  const gutter = isTablet || isDesktop ? 16 : 10;
-  const numColumns = isTablet || isDesktop ? 2 : 1;
+  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const myRole = highestRoleInOrg(me, orgId);
+  const canCrudBoards = myRole === "ADMINISTRADOR" || myRole === "SUPERADMIN";
+  const isSupervisor = myRole === "SUPERVISOR";
+  // S3-04 (D8): datos de pago — ADMIN/SUPERADMIN editan, SUPERVISOR solo lee (como antes).
+  const canSeePaymentInfo = canCrudBoards || isSupervisor;
 
-  // Estado
-  const [tenants, setTenants] = useState<Tenant[]>([]);
-  const [selectedOrgId, setSelectedOrgId] = useState<string>("");
-  const tenantIndex = useMemo(
-      () =>
-          new Map(tenants.map((t) => [t.orgId, t.name ?? t.slug ?? t.orgId])),
-      [tenants]
-  );
+  const period = useMemo(() => currentPeriod(), []);
+  const range = useMemo(() => periodRange(period), [period]);
+  const sort: BoardSort = isBoardSort(params.sort) ? params.sort : "name";
 
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [loading, setLoading] = useState(false);
+  /* ---------- Fuentes (3 en paralelo; sin /tenant ni /user/users) ---------- */
+  const q = `orgId=${encodeURIComponent(orgId)}`;
+  const boardsSrc = useSource<BoardItem[]>(orgId || null,
+    async () => toBoardItems(await apiAuth(`/board/boards?${q}&size=200&includeArchived=true`, "GET")), "board/boards");
+  const summarySrc = useSource<BillingSummary>(orgId || null,
+    async () => (await apiAuth(`/billing/stats/summary?${q}&period=${period}`, "GET")) as BillingSummary, "billing/stats/summary");
+  const workSrc = useSource<BoardWorkDto[]>(orgId || null,
+    async () => {
+      const raw: any = await apiAuth(`/board/reports?${q}&from=${range.from}&to=${range.to}`, "GET");
+      return Array.isArray(raw?.byBoard) ? raw.byBoard : [];
+    }, "board/reports");
 
-  // filtro extra
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [search, setSearch] = useState("");
+  const allBoards = boardsSrc.data ?? [];
+  const rows = useMemo(() => joinBoardRows(allBoards, summarySrc.data?.byBoard, workSrc.data), [allBoards, summarySrc.data, workSrc.data]);
+  const activeCount = rows.filter((r) => !r.archived).length;
+  const archivedCount = rows.length - activeCount;
+  const tab: Tab = params.tab === "archived" && archivedCount > 0 ? "archived" : "active";
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [supervisorUserId, setSupervisorUserId] = useState("");
-  const [msg, setMsg] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  /* ---------- Búsqueda (debounce 200 ms) ---------- */
+  const [query, setQuery] = useState("");
+  const [term, setTerm] = useState("");
+  useEffect(() => { const t = setTimeout(() => setTerm(query), 200); return () => clearTimeout(t); }, [query]);
 
-  // Supervisores disponibles en la empresa/condominio seleccionado
-  const [supervisors, setSupervisors] = useState<SupervisorOpt[]>([]);
-  const supervisorLabel = (u: SupervisorOpt) => u.fullName?.trim() || u.email;
+  const visible = useMemo(
+    () => sortBoards(rows.filter((r) => (tab === "archived" ? r.archived : !r.archived) && matchesBoard(r, term)), sort),
+    [rows, tab, term, sort]);
 
-  // toggle para mostrar/ocultar formulario de creación
-  const [showCreate, setShowCreate] = useState(false);
+  /* ---------- Navegación ---------- */
+  const boardParams = (b: BoardVm) => ({ boardId: b.id, orgId: b.orgId ?? orgId, boardName: b.name });
+  const go = (pathname: string, p: Record<string, string>) => router.push({ pathname, params: p } as any);
 
-  type OrgNameMap = Record<string, string>;
-  const [orgNameById, setOrgNameById] = useState<OrgNameMap>({});
+  /* ---------- Menú, Dialogs y acciones ---------- */
+  const [menu, setMenu] = useState<{ board: BoardVm; at?: { top: number; left: number } } | null>(null);
+  const [form, setForm] = useState<{ board: BoardItem | null } | null>(null);
+  const [archiving, setArchiving] = useState<BoardVm | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  // Resolver nombre org
-  function orgLabel(orgId: string) {
-    if (orgNameById[orgId]) return orgNameById[orgId];
-    const val = tenantIndex.get(orgId);
-    if (val && val !== orgId && !val.endsWith("…")) return val;
-    return `${orgId.slice(0, 6)}…`;
-  }
-  const selectedTenantLabel = selectedOrgId ? orgLabel(selectedOrgId) : "";
-
-  // Lookup batch tenant names
-  async function fetchTenantsByIds(ids: string[]) {
-    if (!ids.length) return {} as OrgNameMap;
-    try {
-      const res = await apiAuth(
-          `/tenant/lookup?ids=${encodeURIComponent(ids.join(","))}`,
-          "GET"
+  const menuItems = (b: BoardVm): MenuItem[] => {
+    const close = (fn: () => void) => () => { setMenu(null); fn(); };
+    const items: MenuItem[] = [];
+    if (!b.archived) {
+      const p = boardParams(b);
+      items.push(
+        { label: "Tareas", icon: "checkmark-done-outline", testID: `board-go-tasks-${b.id}`, onPress: close(() => go("/(company)/board-tasks", p)) },
+        { label: "Cuotas y pagos", icon: "cash-outline", testID: `board-go-billing-${b.id}`, onPress: close(() => go("/(company)/board-billing", p)) },
+        { label: "Reporte para el comité", icon: "document-text-outline", testID: `board-go-report-${b.id}`,
+          onPress: close(() => go("/(company)/board-report", { ...p, from: range.from, to: range.to })) },
+        { label: "Unidades", icon: "home-outline", testID: `board-go-units-${b.id}`, onPress: close(() => go("/(company)/board-units", p)) },
+        { label: "Egresos", icon: "wallet-outline", testID: `board-go-expenses-${b.id}`, onPress: close(() => go("/(company)/board-expenses", p)) },
+        { label: "Comunicados", icon: "megaphone-outline", testID: `board-go-announcements-${b.id}`, onPress: close(() => go("/(company)/board-announcements", p)) },
+        { label: "Amenidades", icon: "calendar-outline", testID: `board-go-amenities-${b.id}`, onPress: close(() => go("/(company)/board-amenities", p)) },
       );
-      const list = Array.isArray(res) ? res : res?.content ?? [];
-      const dic: OrgNameMap = {};
-      for (const t of list) {
-        const id = String(t.id ?? t.orgId);
-        dic[id] = String(t.name ?? t.slug ?? id);
-      }
-      return dic;
-    } catch {
-      return {} as OrgNameMap;
-    }
-  }
-
-  // RBAC
-  const myRole: Role = useMemo(
-      () => highestRoleInOrg(me, selectedOrgId),
-      [me, selectedOrgId]
-  );
-  const canCrudBoards =
-      myRole === "ADMINISTRADOR" || myRole === "SUPERADMIN";
-
-  const isSuperAdmin = useMemo(() => {
-    if (!me) return false;
-    return (
-        (Array.isArray(me.roles) && me.roles.includes("SUPERADMIN")) ||
-        (Array.isArray(me.orgs) &&
-            me.orgs.some((o: any) => o.role === "SUPERADMIN"))
-    );
-  }, [me]);
-
-  // Inicial org desde me.orgs
-  useEffect(() => {
-    if (!selectedOrgId && Array.isArray(me?.orgs) && me!.orgs.length > 0) {
-      setSelectedOrgId(me!.orgs[0].orgId);
-    }
-  }, [me, selectedOrgId]);
-
-  // Cargar tenants
-  const loadTenants = useCallback(async () => {
-    if (!me) return;
-
-    const fromMe: Tenant[] = (me.orgs ?? []).map((o: any) =>
-        normalizeTenant({ orgId: o.orgId, name: o.name, slug: o.slug })
-    );
-
-    if (isSuperAdmin) {
-      try {
-        const raw = await apiAuth(`/tenant?page=0&size=1000`, "GET");
-        const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-        const fromApi: Tenant[] = list.map(normalizeTenant);
-
-        const map = new Map<string, Tenant>();
-        [...fromApi, ...fromMe].forEach((t) => {
-          const prev = map.get(t.orgId);
-          if (!prev) {
-            map.set(t.orgId, t);
-          } else {
-            const prevName =
-                prev.name && prev.name !== prev.orgId ? prev.name : undefined;
-            const nextName =
-                t.name && t.name !== t.orgId ? t.name : undefined;
-            map.set(
-                t.orgId,
-                nextName
-                    ? { ...prev, ...t, name: nextName }
-                    : prevName
-                        ? prev
-                        : { ...prev, ...t }
-            );
-          }
-        });
-
-        const arr = [...map.values()].map((t) => ({
-          ...t,
-          name: t.name ?? t.slug ?? undefined,
-        }));
-
-        setTenants(arr);
-        if (!selectedOrgId && arr.length > 0)
-          setSelectedOrgId(arr[0].orgId);
-        return;
-      } catch {
-        // cae a fromMe
+      if (canSeePaymentInfo) {
+        items.push({ label: "Datos de pago", icon: "card-outline", testID: `board-go-payment-info-${b.id}`, onPress: close(() => go("/(company)/board-payment-info", p)) });
       }
     }
-
-    const arr = fromMe.map((t) => ({
-      ...t,
-      name: t.name ?? t.slug ?? undefined,
-    }));
-    setTenants(arr);
-    if (!selectedOrgId && arr.length > 0)
-      setSelectedOrgId(arr[0].orgId);
-  }, [me, isSuperAdmin, selectedOrgId]);
-
-  useEffect(() => {
-    loadTenants();
-  }, [loadTenants]);
-
-  // Cargar boards
-  const loadBoards = useCallback(async () => {
-    setMsg("");
-    if (!selectedOrgId) {
-      setBoards([]);
-      setMsg("Selecciona un condominio para ver sus colonias.");
-      return;
+    if (canCrudBoards) {
+      items.push({ label: "Editar", icon: "create-outline", testID: `board-edit-${b.id}`, onPress: close(() => setForm({ board: b })) });
+      if (!b.archived) items.push({ label: "Archivar", icon: "archive-outline", tone: "danger", testID: `board-archive-${b.id}`, onPress: close(() => setArchiving(b)) });
+      else items.push({ label: "Activar", icon: "refresh-outline", testID: `board-activate-${b.id}`, onPress: close(() => activate(b)) });
     }
-    setLoading(true);
+    return items;
+  };
+
+  const changeStatus = (b: BoardVm, status: "ACTIVE" | "ARCHIVED") =>
+    apiAuth(`/board/boards/${encodeURIComponent(b.id)}/status?status=${status}`, "PATCH");
+
+  const confirmArchive = async () => {
+    if (!archiving || busy) return;
+    setBusy(true);
     try {
-      const qs =
-          `?page=0&size=1000` +
-          (includeArchived ? `&includeArchived=true` : ``) +
-          `&orgId=${encodeURIComponent(selectedOrgId)}`;
-      const raw = await apiAuth(`/board/boards${qs}`, "GET");
-      const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-      const arr: Board[] = list.map((b: any) => ({
-        id: b.id ?? b.boardId ?? b._id,
-        orgId: b.orgId,
-        name: b.name,
-        description: b.description,
-        supervisorUserId: b.supervisorUserId,
-        supervisorName: b.supervisorName,
-        createdAt: b.createdAt,
-        updatedAt: b.updatedAt,
-        status: b.status,
-      }));
-      setBoards(arr);
+      await changeStatus(archiving, "ARCHIVED");
+      setArchiving(null);
+      toast.show("Condominio archivado");
+      boardsSrc.reload();
     } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      console.warn("[Boards] falló archivar", e?.status ?? "", e?.message ?? e);
+      toast.show("No pudimos archivar el condominio.", "error");
     } finally {
-      setLoading(false);
-    }
-  }, [selectedOrgId, includeArchived]);
-
-  useEffect(() => {
-    loadBoards();
-  }, [loadBoards]);
-
-  /* =================== Supervisores =================== */
-  const loadSupervisors = useCallback(async () => {
-    // S7-05 (S7-REV-01): solo ADMINISTRADOR/SUPERADMIN asignan supervisor (el backend lo exige); el
-    // SUPERVISOR no ve el selector ni necesita la lista.
-    if (!selectedOrgId || !canCrudBoards) {
-      setSupervisors([]);
-      return;
-    }
-    try {
-      const raw = await apiAuth(
-          `/user/users?orgId=${encodeURIComponent(
-              selectedOrgId
-          )}&role=SUPERVISOR`,
-          "GET"
-      );
-      const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-      setSupervisors(
-          list.map((u: any) => ({
-            id: String(u.id),
-            fullName: u.fullName,
-            email: u.email,
-          }))
-      );
-    } catch {
-      setSupervisors([]);
-    }
-  }, [selectedOrgId, canCrudBoards]);
-
-  useEffect(() => {
-    loadSupervisors();
-  }, [loadSupervisors]);
-
-  // Resolver nombres faltantes por lookup
-  useEffect(() => {
-    const ids = Array.from(new Set(boards.map((b) => String(b.orgId))));
-    const missing = ids.filter((id) => {
-      const val = tenantIndex.get(id);
-      const resolved = orgNameById[id];
-      if (resolved) return false;
-      if (!val) return true;
-      const isPlaceholder = val === id || val.endsWith("…");
-      return isPlaceholder;
-    });
-    if (missing.length) {
-      (async () => {
-        const dic = await fetchTenantsByIds(missing);
-        setOrgNameById((prev) => ({ ...prev, ...dic }));
-      })();
-    }
-  }, [boards, tenantIndex, orgNameById]);
-
-  // CRUD
-  const createBoard = async () => {
-    if (!canCrudBoards) {
-      setMsg("No tienes permisos para crear boards.");
-      return;
-    }
-    try {
-      setMsg("");
-      if (!selectedOrgId || !name.trim()) {
-        setMsg("Selecciona un condominio y escribe un nombre.");
-        return;
-      }
-      const supervisor = supervisors.find((s) => s.id === supervisorUserId);
-      await apiAuth(`/board/boards`, "POST", {
-        orgId: selectedOrgId,
-        name: name.trim(),
-        description: description.trim() || undefined,
-        supervisorUserId: supervisorUserId || undefined,
-        supervisorName: supervisor ? supervisorLabel(supervisor) : undefined,
-      });
-      setName("");
-      setDescription("");
-      setSupervisorUserId("");
-      await loadBoards();
-      setShowCreate(false);
-      setMsg("Board creado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      setBusy(false);
     }
   };
 
-  const updateBoard = async (id: string) => {
-    if (!canCrudBoards) {
-      setMsg("No tienes permisos para editar boards.");
-      return;
-    }
+  const activate = async (b: BoardVm) => {
     try {
-      if (!name.trim()) {
-        setMsg("El nombre no puede estar vacío.");
-        return;
-      }
-      const supervisor = supervisors.find((s) => s.id === supervisorUserId);
-      await apiAuth(`/board/boards/${id}`, "PUT", {
-        name: name.trim(),
-        description: description.trim() || undefined,
-        supervisorUserId: supervisorUserId, // "" = quitar supervisor
-        supervisorName: supervisor ? supervisorLabel(supervisor) : "",
-      });
-      setEditingId(null);
-      setName("");
-      setDescription("");
-      setSupervisorUserId("");
-      await loadBoards();
-      setMsg("Board actualizado ✅");
+      await changeStatus(b, "ACTIVE");
+      toast.show("Condominio activado");
+      boardsSrc.reload();
     } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      console.warn("[Boards] falló activar", e?.status ?? "", e?.message ?? e);
+      toast.show("No pudimos activar el condominio.", "error");
     }
   };
 
-  const deleteBoard = async (id: string) => {
-    if (!canCrudBoards) {
-      setMsg("No tienes permisos para eliminar boards.");
-      return;
-    }
-    try {
-      await apiAuth(`/board/boards/${id}`, "DELETE");
-      await loadBoards();
-      setMsg("Board eliminado ❌");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
+  /* ---------- Celdas ---------- */
+  const cellSkeleton = <Skeleton width={80} height={12} />;
+  const monthName = periodMonth(period);
+
+  const supervisorCell = (b: BoardVm) => b.supervisorName
+    ? <Text numberOfLines={1} style={[type.body, { color: color.text.primary }]}>{b.supervisorName}</Text>
+    : <Badge size="sm" tone="warning" icon="person-outline" label="Sin asignar" />;
+
+  const collectionCell = (b: BoardVm) => {
+    if (b.archived) return <Text style={[type.body, { color: color.text.muted }]}>—</Text>;
+    if (summarySrc.loading && !summarySrc.data) return cellSkeleton;
+    const pending = b.pendingPayments;
+    const pct = percentOrDash(b.collectionRate);
+    return (
+      <CellLink testID={`board-billing-link-${b.id}`} onPress={() => go("/(company)/board-billing", boardParams(b))}
+        label={`Cobranza de ${b.name}: ${b.collectionRate === null ? "sin cuotas este mes" : pct}${pending > 0 ? `, ${pending} ${pending === 1 ? "pago por revisar" : "pagos por revisar"}` : ""}`}>
+        <View style={{ width: "100%", gap: 2 }}>
+          {b.collectionRate === null
+            ? <Text style={[type.body, { color: color.text.muted }]}>—</Text>
+            : <CollectionBar value={b.collectionRate} name={b.name} />}
+          {pending > 0 ? (
+            <Text style={[type.caption, { color: color.text.link }]}>{`${pending} ${pending === 1 ? "pago por revisar" : "pagos por revisar"}`}</Text>
+          ) : null}
+        </View>
+      </CellLink>
+    );
+  };
+
+  const tasksCell = (b: BoardVm) => {
+    if (b.archived) return <Text style={[type.body, { color: color.text.muted }]}>—</Text>;
+    if (workSrc.loading && !workSrc.data) return cellSkeleton;
+    const open = b.open;
+    const overdue = b.overdue ?? 0;
+    return (
+      <CellLink testID={`board-tasks-link-${b.id}`} onPress={() => go("/(company)/board-tasks", boardParams(b))}
+        label={open === null ? `Tareas de ${b.name}` : `Tareas de ${b.name}: ${open} abiertas, ${overdue} vencidas`}>
+        {open === null ? <Text style={[type.body, { color: color.text.muted }]}>—</Text>
+          : open === 0 && overdue === 0 ? <Text style={[type.body, { color: color.text.muted }]}>Sin pendientes</Text>
+            : (
+              <View style={{ gap: 2 }}>
+                <Text style={[type.body, { color: color.text.link }]}>{`${open} ${open === 1 ? "abierta" : "abiertas"}`}</Text>
+                {overdue > 0
+                  ? <Badge size="sm" tone="error" icon="alert-circle" label={`${overdue} ${overdue === 1 ? "vencida" : "vencidas"}`} />
+                  : <Text style={[type.caption, { color: color.text.muted }]}>Sin vencidas</Text>}
+              </View>
+            )}
+      </CellLink>
+    );
+  };
+
+  const anchors = useRef<Record<string, View | null>>({});
+  const openMenu = (b: BoardVm) => {
+    const n = menuItems(b).length;
+    const node: any = anchors.current[b.id];
+    if (!isMobile && node?.measureInWindow) {
+      node.measureInWindow((x: number, y: number, w: number, h: number) => setMenu({ board: b, at: placeMenu({ x, y, w, h }, n) }));
+    } else {
+      setMenu({ board: b });
     }
   };
 
-  const changeStatus = async (id: string, status: BoardStatus) => {
-    if (!canCrudBoards) {
-      setMsg("No tienes permisos para cambiar estado.");
-      return;
-    }
-    try {
-      await apiAuth(
-          `/board/boards/${id}/status?status=${encodeURIComponent(status)}`,
-          "PATCH"
-      );
-      await loadBoards();
-      setMsg(`Estado cambiado a ${status} ✅`);
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    }
-  };
+  /* ---------- Contenido ---------- */
+  const partialFail = [summarySrc.error ? "la cobranza" : null, workSrc.error ? "las tareas" : null].filter(Boolean) as string[];
+  const partialBanner = boardsSrc.data && partialFail.length > 0 ? (
+    <Banner testID="boards-partial-error" tone="warning"
+      message={`No pudimos cargar ${partialFail.join(" ni ")}.`}
+      action={{ label: "Reintentar", onPress: () => { if (summarySrc.error) summarySrc.reload(); if (workSrc.error) workSrc.reload(); } }} />
+  ) : null;
 
-  /* ===== Métricas y filtros en memoria ===== */
-  const totalBoards = boards.length;
-  const activeCount = boards.filter((b) => b.status !== "ARCHIVED").length;
-  const archivedCount = boards.filter((b) => b.status === "ARCHIVED").length;
-
-  const filteredBoards = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return boards.filter((b) => {
-      if (!includeArchived && b.status === "ARCHIVED") return false;
-      if (!term) return true;
+  const content = () => {
+    if (boardsSrc.error) {
       return (
-          b.name.toLowerCase().includes(term) ||
-          (b.description ?? "").toLowerCase().includes(term)
+        <Card>
+          {boardsSrc.error === "forbidden"
+            ? <ErrorState testID="boards-error" message="No tienes acceso a estos condominios." description="Si necesitas verlos, pídelo al administrador de tu empresa." />
+            : <ErrorState testID="boards-error" message="No pudimos cargar tus condominios." onRetry={boardsSrc.reload} />}
+        </Card>
       );
-    });
-  }, [boards, includeArchived, search]);
-
-  /* ===== Estilos base y grid ===== */
-  const cardBase = {
-    borderWidth: 1,
-    borderColor: ui.border,
-    borderRadius: 16,
-    backgroundColor: ui.card,
-    padding: 14,
-    ...(Platform.OS === "web"
-        ? {
-          boxShadow: "0 4px 14px rgba(21,19,31,0.06)",
-        }
-        : {
-          shadowColor: "#000",
-          shadowOpacity: 0.06,
-          shadowRadius: 10,
-          elevation: 2,
-        }),
-  } as const;
-
-  const input = {
-    borderWidth: 1,
-    borderColor: ui.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: Platform.OS === "android" ? 8 : 11,
-    minHeight: 44,
-    fontSize: 14,
-    backgroundColor: ui.bgSoft,
-    color: ui.text,
-  } as const;
-
-  const cardWidth = useMemo(() => {
-    if (numColumns === 1) return maxW - 32; // 16+16 padding
-    const totalGutters = gutter * (numColumns - 1);
-    return (maxW - 32 - totalGutters) / numColumns;
-  }, [maxW, numColumns, gutter]);
-
-  /* ===== Render ===== */
-  return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: ui.bg }}>
-        <View style={{ flex: 1, alignItems: "center", backgroundColor: ui.bg }}>
-          <View style={{ width: maxW, flex: 1 }}>
-
-            {/* LISTA */}
-            <FlatList
-                data={filteredBoards}
-                keyExtractor={(b) => b.id}
-                numColumns={numColumns}
-                columnWrapperStyle={
-                  numColumns > 1 ? { gap: gutter } : undefined
-                }
-                contentContainerStyle={{
-                  padding: 16,
-                  paddingBottom: 100,
-                  gap: 12,
-                  backgroundColor: ui.bg,
-                }}
-                refreshing={loading}
-                onRefresh={loadBoards}
-                ListHeaderComponent={
-                  <View style={{ gap: 12 }}>
-                {/* SUB HEADER + FILTROS */}
-                <View
-                    style={{
-                      paddingHorizontal: 16,
-                      paddingVertical: 12,
-                      borderBottomWidth: 1,
-                      borderColor: ui.border,
-                      backgroundColor: ui.bgSoft,
-                      gap: 10,
-                    }}
-                >
-                  <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        flexWrap: "wrap",
-                        gap: 8,
-                      }}
-                  >
-                    <View>
-                      <Text
-                          style={{
-                            fontSize: 18,
-                            fontWeight: "800",
-                            color: ui.text,
-                          }}
-                      >
-                        Condominios y colonias
-                      </Text>
-                      <Text style={{ fontSize: 12, color: ui.textMuted }}>
-                        Configura los tableros donde se gestionan las tareas.
-                      </Text>
-                    </View>
-
-                    <View
-                        style={{
-                          flexDirection: "row",
-                          gap: 8,
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                        }}
-                    >
-                      <Select
-                          value={selectedOrgId as any}
-                          onChange={(v) => setSelectedOrgId(String(v))}
-                          options={tenants.map((t) => ({
-                            label: labelOfTenant(t),
-                            value: t.orgId as any,
-                          }))}
-                          minWidth={220}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Fila de métricas */}
-                  <View
-                      style={{
-                        flexDirection: "row",
-                        gap: 10,
-                        flexWrap: "wrap",
-                      }}
-                  >
-                    <MetricCard label="Total" value={totalBoards} />
-                    <MetricCard label="Activos" value={activeCount} />
-                    <MetricCard label="Archivados" value={archivedCount} />
-                  </View>
-
-                  {/* Filtros secundarios: buscador + estado */}
-                  <View
-                      style={{
-                        flexDirection: isPhone ? "column" : "row",
-                        gap: 10,
-                        alignItems: "center",
-                      }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <TextInput
-                          placeholder="Buscar condominio por nombre o descripción..."
-                          placeholderTextColor={ui.textMuted}
-                          value={search}
-                          onChangeText={setSearch}
-                          style={input}
-                      />
-                    </View>
-
-                    <View
-                        style={{
-                          flexDirection: "row",
-                          gap: 6,
-                          alignItems: "center",
-                        }}
-                    >
-                      {/* Segmented control Activos / Activos + Archivados (web y native igual) */}
-                      <View
-                          style={{
-                            flexDirection: "row",
-                            borderRadius: 999,
-                            borderWidth: 1,
-                            borderColor: ui.border,
-                            overflow: "hidden",
-                          }}
-                      >
-                        <Pressable
-                            onPress={() => setIncludeArchived(false)}
-                            style={({ pressed }) => ({
-                              paddingVertical: 7,
-                              paddingHorizontal: 12,
-                              backgroundColor: !includeArchived
-                                  ? ui.primarySoft
-                                  : ui.bgSoft,
-                              opacity: pressed ? 0.8 : 1,
-                            })}
-                        >
-                          <Text
-                              style={{
-                                color: !includeArchived ? ui.primary : ui.textMuted,
-                                fontSize: 11,
-                                fontWeight: "700",
-                              }}
-                          >
-                            Solo activos
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                            onPress={() => setIncludeArchived(true)}
-                            style={({ pressed }) => ({
-                              paddingVertical: 7,
-                              paddingHorizontal: 12,
-                              backgroundColor: includeArchived
-                                  ? ui.primarySoft
-                                  : ui.bgSoft,
-                              opacity: pressed ? 0.8 : 1,
-                            })}
-                        >
-                          <Text
-                              style={{
-                                color: includeArchived ? ui.primary : ui.textMuted,
-                                fontSize: 11,
-                                fontWeight: "700",
-                              }}
-                          >
-                            Activos + archivados
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      {canCrudBoards && (
-                          <PillButton
-                              testID="boards-create-toggle"
-                              label={showCreate ? "Ocultar" : "Crear condominio"}
-                              tone={showCreate ? "secondary" : "primary"}
-                              size="sm"
-                              onPress={() => setShowCreate((v) => !v)}
-                          />
-                      )}
-
-                      <PillButton
-                          label="Recargar"
-                          size="sm"
-                          onPress={loadBoards}
-                      />
-                    </View>
-                  </View>
-                </View>
-                    {!!msg && (
-                        <View
-                            style={{
-                              padding: 10,
-                              borderRadius: 12,
-                              backgroundColor: msg.includes("✅")
-                                  ? "rgba(37,99,235,0.16)"
-                                  : "rgba(248,113,113,0.12)",
-                              borderWidth: 1,
-                              borderColor: msg.includes("✅")
-                                  ? "#2563EB"
-                                  : "#F87171",
-                            }}
-                        >
-                          <Text
-                              style={{
-                                color: msg.includes("✅")
-                                    ? "#1D4ED8"
-                                    : "#B91C1C",
-                              }}
-                          >
-                            {msg}
-                          </Text>
-                        </View>
-                    )}
-
-                    {/* Crear: SOLO admin/superadmin — con toggle */}
-                    {canCrudBoards && showCreate && (
-                        <View style={[cardBase, { gap: 8 }]}>
-                          <Text
-                              style={{
-                                fontWeight: "800",
-                                color: ui.text,
-                                marginBottom: 4,
-                              }}
-                          >
-                            Crear nuevo condominio
-                          </Text>
-                          <TextInput
-                              placeholder="Nombre del condominio"
-                              placeholderTextColor={ui.textMuted}
-                              value={name}
-                              onChangeText={setName}
-                              style={input}
-                          />
-                          <TextInput
-                              placeholder="Descripción (opcional)"
-                              placeholderTextColor={ui.textMuted}
-                              value={description}
-                              onChangeText={setDescription}
-                              style={input}
-                          />
-                          <Text
-                              style={{
-                                color: ui.textMuted,
-                                fontSize: 12,
-                                marginTop: 2,
-                              }}
-                          >
-                            Supervisor asignado (opcional)
-                          </Text>
-                          <Select
-                              testID="board-create-supervisor"
-                              value={supervisorUserId as any}
-                              onChange={(v) => setSupervisorUserId(String(v))}
-                              options={[
-                                { label: "Sin supervisor", value: "" as any },
-                                ...supervisors.map((s) => ({
-                                  label: supervisorLabel(s),
-                                  value: s.id as any,
-                                })),
-                              ]}
-                              minWidth={220}
-                          />
-                          <PillButton
-                              label="Crear"
-                              onPress={createBoard}
-                              disabled={!name.trim() || !selectedOrgId}
-                          />
-                        </View>
-                    )}
-
-                    {/* Encabezado listado */}
-                    <View
-                        style={[
-                          cardBase,
-                          {
-                            padding: 12,
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 8,
-                            justifyContent: "space-between",
-                          },
-                        ]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text
-                            style={{
-                              fontWeight: "800",
-                              color: ui.text,
-                            }}
-                            numberOfLines={1}
-                        >
-                          {selectedTenantLabel
-                              ? `Colonias de ${selectedTenantLabel}`
-                              : "Selecciona una empresa para ver sus colonias"}
-                        </Text>
-                        <Text
-                            style={{
-                              color: ui.textMuted,
-                              fontSize: 11,
-                              marginTop: 2,
-                            }}
-                            numberOfLines={1}
-                        >
-                          {filteredBoards.length} resultados
-                          {search.trim()
-                              ? ` para "${search.trim()}"`
-                              : ""}
-                        </Text>
-                      </View>
-                      {loading && (
-                          <ActivityIndicator color={ui.primary} />
-                      )}
-                    </View>
-                  </View>
-                }
-                ListEmptyComponent={
-                    !loading && (
-                        <View
-                            style={{
-                              alignItems: "center",
-                              paddingVertical: 40,
-                              gap: 8,
-                            }}
-                        >
-                          <Text
-                              style={{
-                                color: ui.text,
-                                fontSize: 15,
-                                fontWeight: "700",
-                              }}
-                          >
-                            No se encontraron condominios
-                          </Text>
-                          <Text
-                              style={{
-                                color: ui.textMuted,
-                                fontSize: 12,
-                                textAlign: "center",
-                                maxWidth: 260,
-                              }}
-                          >
-                            Ajusta el filtro de estado, limpia el buscador o crea
-                            un nuevo condominio.
-                          </Text>
-                        </View>
-                    )
-                }
-                renderItem={({ item: b }) => (
-                    <Pressable style={[cardBase, { width: cardWidth }]}>
-                      {editingId === b.id ? (
-                          canCrudBoards ? (
-                              <>
-                                <Text
-                                    style={{
-                                      color: ui.textMuted,
-                                      fontSize: 12,
-                                      marginBottom: 4,
-                                    }}
-                                >
-                                  Editar condominio
-                                </Text>
-                                <TextInput
-                                    placeholder="Nuevo nombre"
-                                    placeholderTextColor={ui.textMuted}
-                                    value={name}
-                                    onChangeText={setName}
-                                    style={[input, { marginBottom: 6 }]}
-                                />
-                                <TextInput
-                                    placeholder="Nueva descripción (opcional)"
-                                    placeholderTextColor={ui.textMuted}
-                                    value={description}
-                                    onChangeText={setDescription}
-                                    style={[input, { marginBottom: 10 }]}
-                                />
-                                <Text
-                                    style={{
-                                      color: ui.textMuted,
-                                      fontSize: 12,
-                                      marginBottom: 4,
-                                    }}
-                                >
-                                  Supervisor asignado (opcional)
-                                </Text>
-                                <View style={{ marginBottom: 10 }}>
-                                  <Select
-                                      testID="board-edit-supervisor"
-                                      value={supervisorUserId as any}
-                                      onChange={(v) => setSupervisorUserId(String(v))}
-                                      options={[
-                                        { label: "Sin supervisor", value: "" as any },
-                                        ...supervisors.map((s) => ({
-                                          label: supervisorLabel(s),
-                                          value: s.id as any,
-                                        })),
-                                      ]}
-                                      minWidth={200}
-                                  />
-                                </View>
-                                <View
-                                    style={{
-                                      flexDirection: "row",
-                                      gap: 8,
-                                    }}
-                                >
-                                  <PillButton
-                                      label="Guardar"
-                                      size="sm"
-                                      onPress={() => updateBoard(b.id)}
-                                  />
-                                  <PillButton
-                                      label="Cancelar"
-                                      tone="secondary"
-                                      size="sm"
-                                      onPress={() => {
-                                        setEditingId(null);
-                                        setName("");
-                                        setDescription("");
-                                        setSupervisorUserId("");
-                                      }}
-                                  />
-                                </View>
-                              </>
-                          ) : (
-                              <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-                                No tienes permisos para editar este condominio.
-                              </Text>
-                          )
-                      ) : (
-                          <>
-                            {/* Header card */}
-                            <View
-                                style={{
-                                  flexDirection: "row",
-                                  justifyContent: "space-between",
-                                  alignItems: "center",
-                                  marginBottom: 6,
-                                }}
-                            >
-                              <View style={{ flex: 1, marginRight: 8 }}>
-                                <Text
-                                    style={{
-                                      fontWeight: "800",
-                                      fontSize: 15,
-                                      color: ui.text,
-                                    }}
-                                    numberOfLines={1}
-                                >
-                                  {b.name}
-                                </Text>
-                                <Text
-                                    style={{
-                                      color: ui.textMuted,
-                                      fontSize: 11,
-                                    }}
-                                    numberOfLines={1}
-                                >
-                                  {orgLabel(b.orgId)}
-                                </Text>
-                              </View>
-                              {!!b.status && <StatusBadge status={b.status} />}
-                            </View>
-
-                            {/* Meta info */}
-                            <View style={{ marginBottom: 8 }}>
-                              <Text
-                                  style={{ color: ui.textMuted, fontSize: 11 }}
-                                  numberOfLines={1}
-                              >
-                                ID: {b.id}
-                              </Text>
-                              {!!b.description && (
-                                  <Text
-                                      style={{
-                                        color: ui.text,
-                                        marginTop: 4,
-                                        fontSize: 13,
-                                      }}
-                                      numberOfLines={2}
-                                  >
-                                    {b.description}
-                                  </Text>
-                              )}
-                              <Text
-                                  style={{
-                                    color: ui.textMuted,
-                                    marginTop: 4,
-                                    fontSize: 11,
-                                  }}
-                                  numberOfLines={1}
-                              >
-                                Supervisor: {b.supervisorName || "Sin asignar"}
-                              </Text>
-                              <View
-                                  style={{
-                                    flexDirection: "row",
-                                    gap: 8,
-                                    marginTop: 6,
-                                    flexWrap: "wrap",
-                                  }}
-                              >
-                                {!!b.createdAt && (
-                                    <Text
-                                        style={{
-                                          color: ui.textMuted,
-                                          fontSize: 11,
-                                        }}
-                                    >
-                                      Creado:{" "}
-                                      {new Date(
-                                          b.createdAt
-                                      ).toLocaleDateString()}
-                                    </Text>
-                                )}
-                                {!!b.updatedAt && (
-                                    <Text
-                                        style={{
-                                          color: ui.textMuted,
-                                          fontSize: 11,
-                                        }}
-                                    >
-                                      · Actualizado:{" "}
-                                      {new Date(
-                                          b.updatedAt
-                                      ).toLocaleDateString()}
-                                    </Text>
-                                )}
-                              </View>
-                            </View>
-
-                            {/* Acciones */}
-                            <View
-                                style={{
-                                  flexDirection: "row",
-                                  flexWrap: "wrap",
-                                  gap: 8,
-                                  marginTop: 4,
-                                }}
-                            >
-                              <PillButton
-                                  label="Tareas"
-                                  size="sm"
-                                  onPress={() =>
-                                      router.push({
-                                        pathname: "/(company)/board-tasks",
-                                        params: {
-                                          boardId: b.id,
-                                          orgId: b.orgId,
-                                          boardName: b.name,
-                                        },
-                                      })
-                                  }
-                              />
-
-                              <PillButton
-                                  label="Unidades"
-                                  tone="secondary"
-                                  size="sm"
-                                  onPress={() =>
-                                      router.push({
-                                        pathname: "/(company)/board-units",
-                                        params: {
-                                          boardId: b.id,
-                                          orgId: b.orgId,
-                                          boardName: b.name,
-                                        },
-                                      })
-                                  }
-                              />
-
-                              <PillButton
-                                  label="Cuotas y pagos"
-                                  tone="secondary"
-                                  size="sm"
-                                  onPress={() =>
-                                      router.push({
-                                        pathname: "/(company)/board-billing",
-                                        params: {
-                                          boardId: b.id,
-                                          orgId: b.orgId,
-                                          boardName: b.name,
-                                        },
-                                      })
-                                  }
-                              />
-
-                              {/* S3-04: datos de pago (ADMIN/SUPERADMIN editan; SUPERVISOR solo lee, D8) */}
-                              {(myRole === "ADMINISTRADOR" || myRole === "SUPERADMIN" || myRole === "SUPERVISOR") && (
-                                <PillButton
-                                    label="Datos de pago"
-                                    tone="secondary"
-                                    size="sm"
-                                    onPress={() =>
-                                        router.push({
-                                          pathname: "/(company)/board-payment-info",
-                                          params: {
-                                            boardId: b.id,
-                                            orgId: b.orgId,
-                                            boardName: b.name,
-                                          },
-                                        })
-                                    }
-                                />
-                              )}
-
-                              <PillButton
-                                  label="Amenidades"
-                                  tone="secondary"
-                                  size="sm"
-                                  onPress={() =>
-                                      router.push({
-                                        pathname: "/(company)/board-amenities",
-                                        params: {
-                                          boardId: b.id,
-                                          orgId: b.orgId,
-                                          boardName: b.name,
-                                        },
-                                      })
-                                  }
-                              />
-
-                              <PillButton
-                                  label="Comunicados"
-                                  tone="secondary"
-                                  size="sm"
-                                  onPress={() =>
-                                      router.push({
-                                        pathname: "/(company)/board-announcements",
-                                        params: {
-                                          boardId: b.id,
-                                          orgId: b.orgId,
-                                          boardName: b.name,
-                                        },
-                                      })
-                                  }
-                              />
-
-                              <PillButton
-                                  label="Egresos"
-                                  tone="secondary"
-                                  size="sm"
-                                  onPress={() =>
-                                      router.push({
-                                        pathname: "/(company)/board-expenses",
-                                        params: {
-                                          boardId: b.id,
-                                          orgId: b.orgId,
-                                          boardName: b.name,
-                                        },
-                                      })
-                                  }
-                              />
-
-                              {canCrudBoards && (
-                                  <>
-                                    <PillButton
-                                        testID={`board-edit-${b.id}`}
-                                        label="Editar"
-                                        tone="secondary"
-                                        size="sm"
-                                        onPress={() => {
-                                          setEditingId(b.id);
-                                          setName(b.name);
-                                          setDescription(b.description ?? "");
-                                          setSupervisorUserId(b.supervisorUserId ?? "");
-                                        }}
-                                    />
-                                    {b.status !== "ARCHIVED" ? (
-                                        <PillButton
-                                            label="Archivar"
-                                            tone="warning"
-                                            size="sm"
-                                            onPress={() =>
-                                                changeStatus(b.id, "ARCHIVED")
-                                            }
-                                        />
-                                    ) : (
-                                        <PillButton
-                                            label="Activar"
-                                            size="sm"
-                                            onPress={() =>
-                                                changeStatus(b.id, "ACTIVE")
-                                            }
-                                        />
-                                    )}
-                                    <PillButton
-                                        label="Eliminar"
-                                        tone="danger"
-                                        size="sm"
-                                        onPress={() => deleteBoard(b.id)}
-                                    />
-                                  </>
-                              )}
-                            </View>
-                          </>
-                      )}
-                    </Pressable>
-                )}
-                ListFooterComponent={<View style={{ height: 60 }} />}
-            />
+    }
+    if (!boardsSrc.data) return <Card padding="none"><LoadingState testID="boards-loading" variant="list" rows={5} /></Card>;
+    if (rows.length === 0) {
+      return (
+        <Card>
+          {canCrudBoards ? (
+            <EmptyState testID="boards-empty" icon="business-outline" title="Aún no tienes condominios"
+              description="Da de alta tu primer condominio para empezar a cobrar cuotas y dar seguimiento a las tareas."
+              action={{ label: "Nuevo condominio", onPress: () => setForm({ board: null }) }} />
+          ) : (
+            <EmptyState testID="boards-empty" icon="business-outline" title="Aún no te asignan condominios"
+              description="Cuando la administración te asigne uno, aparecerá aquí." />
+          )}
+        </Card>
+      );
+    }
+    return (
+      <View style={{ gap: space[4] }}>
+        <View style={{ flexDirection: isMobile ? "column" : "row", gap: space[3], alignItems: isMobile ? "stretch" : "flex-end" }}>
+          <View style={{ flex: isMobile ? undefined : 2, minWidth: 0 }}>
+            <TextField label="Buscar condominio" testID="boards-search" value={query} onChangeText={setQuery}
+              placeholder="Buscar por nombre, descripción o supervisor" autoCapitalize="none" />
+          </View>
+          <View style={{ flex: isMobile ? undefined : 1, minWidth: 0 }}>
+            <Select label="Ordenar por" testID="boards-sort" value={sort} options={BOARD_SORTS}
+              onChange={(v) => router.setParams({ sort: v } as any)} />
           </View>
         </View>
-      </SafeAreaView>
+        <Tabs<Tab> value={tab} onChange={(v) => router.setParams({ tab: v } as any)}
+          items={[
+            { value: "active", label: "Activos", count: activeCount, testID: "boards-tab-active" },
+            ...(archivedCount > 0 ? [{ value: "archived" as Tab, label: "Archivados", count: archivedCount, testID: "boards-tab-archived" }] : []),
+          ]} />
+        {partialBanner}
+        <Card padding="none">
+          {visible.length === 0 ? (
+            term.trim() ? (
+              <EmptyState testID="boards-empty-search" compact icon="search-outline" title={`Ningún condominio coincide con “${term.trim()}”.`}
+                action={{ label: "Limpiar búsqueda", onPress: () => { setQuery(""); setTerm(""); } }} />
+            ) : (
+              <EmptyState compact icon="archive-outline" title="Todos tus condominios están archivados."
+                description="Actívalos desde la pestaña Archivados." />
+            )
+          ) : (
+            <DataTable testID="boards-table" accessibilityLabel="Condominios" rows={visible} rowKey={(b) => b.id}
+              columns={[
+                { key: "name", header: "Condominio", flex: 2.4, render: (b) => (
+                  <View style={{ gap: 2, width: "100%" }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                      <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary, flexShrink: 1 }]}>{b.name}</Text>
+                      {b.archived ? <Badge size="sm" label="Archivado" icon="archive-outline" /> : null}
+                    </View>
+                    {b.description ? <Text numberOfLines={1} style={[type.caption, { color: color.text.muted }]}>{b.description}</Text> : null}
+                  </View>
+                ) },
+                { key: "supervisor", header: "Supervisor", flex: 1.4, render: supervisorCell },
+                { key: "units", header: "Unidades", flex: 0.8, align: "right", render: (b) => !b.archived && summarySrc.loading && !summarySrc.data ? cellSkeleton : (
+                  <Text accessibilityLabel={b.units === null ? "Sin cuotas este mes" : `${b.units} unidades`}
+                    style={[type.body, { color: b.units === null ? color.text.muted : color.text.primary, fontVariant: ["tabular-nums"] }]}>
+                    {b.units === null ? "—" : String(b.units)}
+                  </Text>
+                ) },
+                { key: "collection", header: `Cobranza de ${monthName}`, flex: 1.8, render: collectionCell },
+                { key: "tasks", header: "Tareas", flex: 1.4, render: tasksCell },
+                { key: "actions", header: "", flex: 0.9, align: "right", render: (b) => menuItems(b).length === 0 ? null : (
+                  <View ref={(n) => { anchors.current[b.id] = n; }} collapsable={false} aria-label="Acciones">
+                    <Button testID={`board-menu-${b.id}`} label="Abrir" icon="chevron-down" iconPosition="right" variant="secondary"
+                      accessibilityLabel={`Abrir ${b.name}`} onPress={() => openMenu(b)} />
+                  </View>
+                ) },
+              ]}
+              mobileRow={(b) => ({
+                title: b.name,
+                subtitle: b.archived ? `Archivado · ${b.supervisorName || "Sin supervisor"}`
+                  : `${b.supervisorName || "Sin supervisor"} · ${b.units === null ? "Sin cuotas este mes" : `${b.units} unidades`}`,
+                trailing: b.archived ? undefined
+                  : <Text style={[type.bodyStrong, { color: color.text.primary, fontVariant: ["tabular-nums"] }]}>{percentOrDash(b.collectionRate)}</Text>,
+                trailingSub: b.archived || b.overdue === null ? undefined : b.overdue > 0 ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <Ionicons name="alert-circle" size={14} color={color.feedback.error.fg} />
+                    <Text style={[type.caption, { color: color.feedback.error.fg }]}>{`${b.overdue} ${b.overdue === 1 ? "vencida" : "vencidas"}`}</Text>
+                  </View>
+                ) : <Text style={[type.caption, { color: color.text.muted }]}>Sin vencidas</Text>,
+                onPress: menuItems(b).length ? () => openMenu(b) : undefined,
+              })} />
+          )}
+        </Card>
+      </View>
+    );
+  };
+
+  const n = activeCount;
+  const monthYear = periodLabel(period);
+  const subtitle = isSupervisor
+    ? `Los condominios que supervisas · cobranza de ${monthYear}`
+    : `${n} ${n === 1 ? "condominio activo" : "condominios activos"} · cobranza de ${monthYear}`;
+
+  const createAction = canCrudBoards ? (
+    isMobile
+      ? <IconButton testID="boards-create-toggle" icon="add" accessibilityLabel="Nuevo condominio" onPress={() => setForm({ board: null })} />
+      : <Button testID="boards-create-toggle" label="Nuevo condominio" icon="add" onPress={() => setForm({ board: null })} />
+  ) : null;
+
+  return (
+    <Screen testID="boards">
+      <Head><title>Condominios · condomina</title></Head>
+      <PageHeader title="Condominios" subtitle={boardsSrc.data ? subtitle : undefined} actions={createAction} />
+      {content()}
+
+      <Menu visible={!!menu} onClose={() => setMenu(null)} testID="board-menu-sheet"
+        items={menu ? menuItems(menu.board) : []} anchor={isMobile ? "sheet" : "top-right"} at={isMobile ? undefined : menu?.at}
+        header={menu ? (
+          <View style={{ gap: 2, maxWidth: MENU_WIDTH }}>
+            <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{menu.board.name}</Text>
+            <Text numberOfLines={1} style={[type.caption, { color: color.text.muted }]}>{`Supervisor: ${menu.board.supervisorName || "Sin asignar"}`}</Text>
+          </View>
+        ) : undefined} />
+
+      <BoardFormDialog visible={!!form} board={form?.board ?? null} boards={allBoards} orgId={orgId} canAssignSupervisor={canCrudBoards}
+        onClose={() => setForm(null)}
+        onSaved={(kind) => { setForm(null); toast.show(kind === "created" ? "Condominio creado" : "Cambios guardados"); boardsSrc.reload(); }} />
+
+      <Dialog visible={!!archiving} destructive testID="board-archive-dialog" onClose={() => setArchiving(null)}
+        title={archiving ? `¿Archivar ${archiving.name}?` : ""}
+        primary={{ label: "Archivar", onPress: confirmArchive, loading: busy, testID: "board-archive-confirm" }}
+        secondary={{ label: "Cancelar", onPress: () => setArchiving(null), testID: "board-archive-cancel" }}>
+        Dejará de aparecer en la lista de activos, en el panel y en Reportes. Su información se conserva y puedes activarlo de nuevo cuando quieras.
+      </Dialog>
+    </Screen>
   );
 }

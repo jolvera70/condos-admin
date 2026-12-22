@@ -27,7 +27,8 @@ export function Banner({ tone, title, message, action, onDismiss, testID }: {
         {!!title && <Text style={[type.bodyStrong, { color: t.fg }]}>{title}</Text>}
         {typeof message === "string" ? <Text style={[type.body, { color: color.text.primary }]}>{message}</Text> : message}
       </View>
-      {!!action && <Button label={action.label} onPress={action.onPress} variant="secondary" size="sm" />}
+      {/* UI-CONDOMINIOS: acción de 44 px (DoD visual; hitSlop no aplica en web). */}
+      {!!action && <Button label={action.label} onPress={action.onPress} variant="secondary" />}
       {!!onDismiss && <Button label="Cerrar aviso" onPress={onDismiss} variant="ghost" size="sm" />}
     </View>
   );
