@@ -26,9 +26,13 @@ components/tasks/logic.ts
 theme/components/Form.tsx
 # S8-03: reporte de trabajo para el comité
 app/(company)/board-report.tsx
-components/reports/WorkReportCard.tsx
 lib/download.ts
 lib/workReport.ts
 # TAREAS-ORG: tareas de todos los condominios (administrador / supervisor)
 app/(company)/org-tasks.tsx
 components/tasks/usePeople.ts
+# S9-05: Reportes (analítica de la empresa)
+app/(company)/reports.tsx
+components/reports/Bars.tsx
+lib/reports.ts
+lib/csv.ts

@@ -163,16 +163,19 @@ export function ProgressBar({ value, label, tone = "warning", maxWidth = 240 }: 
 }
 
 /* ---------------- ListRow ---------------- */
-export function ListRow({ title, subtitle, trailing, trailingSub, leadingIcon, onPress, selected, titleLines = 1, subtitleLines = 2, footer, testID, muted, last }: {
+export function ListRow({ title, subtitle, trailing, trailingSub, leadingIcon, leadingTone, onPress, selected, titleLines = 1, subtitleLines = 2, footer, testID, muted, last }: {
   title: string; subtitle?: string; trailing?: React.ReactNode; trailingSub?: React.ReactNode;
-  leadingIcon?: keyof typeof Ionicons.glyphMap; onPress?: () => void; selected?: boolean;
+  leadingIcon?: keyof typeof Ionicons.glyphMap;
+  /** S9-05: tono del ícono inicial (p. ej. error en "Necesitan atención"). */
+  leadingTone?: FeedbackTone;
+  onPress?: () => void; selected?: boolean;
   titleLines?: number; subtitleLines?: number; footer?: React.ReactNode; testID?: string; muted?: boolean; last?: boolean;
 }) {
   const content = (
     <>
       {leadingIcon && (
-        <View style={{ width: 36, height: 36, borderRadius: radius.md, backgroundColor: color.bg.sunken, alignItems: "center", justifyContent: "center" }}>
-          <Ionicons name={leadingIcon} size={18} color={color.text.secondary} />
+        <View style={{ width: 36, height: 36, borderRadius: radius.md, backgroundColor: leadingTone ? color.feedback[leadingTone].bg : color.bg.sunken, alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name={leadingIcon} size={18} color={leadingTone ? color.feedback[leadingTone].fg : color.text.secondary} accessibilityElementsHidden importantForAccessibility="no" />
         </View>
       )}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>

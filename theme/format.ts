@@ -117,6 +117,14 @@ export function taskStatusLabel(status?: string | null): string {
   return (status && (taskStatus as Record<string, { label: string }>)[status]?.label) || "Sin estado";
 }
 
+/** S9-05: categoría de egreso traducida ("Servicios", "Nómina"…). OTHER o desconocida → "Otros" (nunca el enum). */
+const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
+  SERVICES: "Servicios", SUPPLIERS: "Proveedores", PAYROLL: "Nómina", MAINTENANCE: "Mantenimiento", INSURANCE: "Seguros", OTHER: "Otros",
+};
+export function expenseCategoryLabel(category?: string | null): string {
+  return (category && EXPENSE_CATEGORY_LABELS[category]) || "Otros";
+}
+
 export function paymentMethodLabel(method?: string | null): string {
   return (method && METHOD_LABELS[method]) || "Otro";
 }

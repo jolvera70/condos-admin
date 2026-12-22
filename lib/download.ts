@@ -15,6 +15,34 @@ export function safeFileName(name: string): string {
   return clean || "archivo";
 }
 
+/**
+ * S9-05: guarda un blob ya generado (CSV en el cliente o respuesta autenticada). Web: <a download> con un object URL
+ * temporal. Nativo: archivo en caché (base64) + hoja de compartir.
+ */
+export async function saveBlob(blob: Blob, fileName: string): Promise<void> {
+  const name = safeFileName(fileName);
+  if (Platform.OS === "web") {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
+  const base64 = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(r.error ?? new Error("No se pudo leer el archivo"));
+    r.onload = () => resolve(String(r.result ?? "").replace(/^data:[^,]*,/, ""));
+    r.readAsDataURL(blob);
+  });
+  const dest = `${FileSystem.cacheDirectory}${name}`;
+  await FileSystem.writeAsStringAsync(dest, base64, { encoding: FileSystem.EncodingType.Base64 });
+  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(dest, { dialogTitle: "Guardar o compartir" });
+}
+
 /** GET autenticado de `path` (relativo a la API, p. ej. "/board/boards/x/work-report/pdf?…") y guarda `fileName`. */
 export async function downloadAuthed(path: string, fileName: string): Promise<void> {
   const token = useApp.getState().token;
@@ -27,15 +55,7 @@ export async function downloadAuthed(path: string, fileName: string): Promise<vo
       err.status = res.status;
       throw err;
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    await saveBlob(await res.blob(), name);
     return;
   }
   const dest = `${FileSystem.cacheDirectory}${name}`;
