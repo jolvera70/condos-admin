@@ -1,1988 +1,486 @@
-import { WorkReportCard } from "@/components/reports/WorkReportCard";
-import { apiAuth } from "@/lib/api";
-import { downloadAuthed } from "@/lib/download";
-import { Button, useToast } from "@/theme";
-import { useApp } from "@/lib/store";
-import { useRouter } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+// app/(company)/reports.tsx
+// S9-05 (sprint-9-diseno-reportes.md): Reportes del ADMINISTRADOR / SUPERVISOR. "¿Cómo va mi cartera de condominios
+// este mes y cuál necesito atender?". Filtros mes + condominio (en la URL), "Necesitan atención" y tres pestañas
+// (Cobranza, Gastos, Trabajo) con KPIs, gráficas con View del tema y tabla por condominio que lleva al detalle.
+// Cada fuente es un bloque D-6 independiente (carga / error con Reintentar / vacío). El alcance (SUPERVISOR) lo
+// resuelve el servidor; la organización es la del JWT (me.orgs[0]). Nunca se muestran ids, enums ni ISO.
+import { useLocalSearchParams, useRouter } from "expo-router";
+import Head from "expo-router/head";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Text, useWindowDimensions, View } from "react-native";
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-  useWindowDimensions
-} from "react-native";
+  Badge, Button, Card, DataTable, EmptyState, ErrorState, IconButton, KpiCard, ListRow, LoadingState, PageHeader, Screen,
+  Select, Skeleton, Tabs, color, formatDate, formatMoney, layout, space, type, useToast,
+} from "@/theme";
+import { ColumnChart, HBarList, Legend } from "../../components/reports/Bars";
+import { apiAuth } from "../../lib/api";
+import { formatPercent, periodLabel, periodMonth } from "../../lib/billingStats";
+import { downloadAuthed, saveBlob } from "../../lib/download";
+import { highestRoleInOrg } from "../../lib/rbac";
 import {
-  VictoryArea,
-  VictoryAxis,
-  VictoryChart,
-  VictoryGroup,
-  VictoryLegend,
-  VictoryLine,
-  VictoryPie,
-  VictoryTheme,
-} from "victory-native";
-const condosLogo = require("../../assets/images/iconCondos.png");
+  BoardLite, CategoryDto, CollectionDto, ExpenseDto, ReportsTab, TABS, WorkDto, attention, categoryRows, collectionCsv,
+  collectionRows, collectionTone, collectionTotals, csvFileName, expenseRows, expensesCsv, isValidPeriod, periodOptions,
+  periodRange, periodShort, toBoards, trendPeriods, weeksOfMonth, workRows, workTotals,
+} from "../../lib/reports";
+import { avgDays } from "../../lib/workReport";
+import { useApp } from "../../lib/store";
 
-/* ====================== Tipos esperados del backend ====================== */
-type ReportRes = {
-  kpis?: {
-    activeColonies?: number;
-    openTasks?: number;
-    overdueTasks?: number;
-    completedTasks?: number;
-    completionRate?: number; // 0..1
-  };
-  trend?: {
-    labels: string[];
-    open: number[];
-    overdue: number[];
-    completed: number[];
-  };
-  statusPie?: Array<{ label: string; value: number }>;
-  overdueBuckets?: Array<{ label: string; value: number }>;
-  overdueByColony?: Array<{ label: string; value: number }>;
-  topOverdueColonies?: Array<{ label: string; value: number }>;
-  heatmap?: {
-    days: number[];
-    hours: number[];
-    matrix: number[][];
-  };
-};
+/* ---------------- Fuente de datos con estados D-6 ---------------- */
 
-/* ====================== Utils ====================== */
-const isWeb = Platform.OS === "web";
-const fmtDate = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate()
-  ).padStart(2, "0")}`;
+type Fail = "error" | "forbidden";
+type Source<T> = { data: T | null; loading: boolean; error: Fail | null; reload: () => void };
 
-/** Tema dark unificado con Condos/Lokaly */
-const ui = {
-  bg: "#FBF1E1",
-  bgSoft: "#FFFFFF",
-  card: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  info: "#2563EB",
-  warn: "#D97706",
-  ok: "#16A34A",
-};
+/** Pide `load` cuando cambia `key` (null = todavía no). Conserva lo anterior mientras carga; descarta respuestas viejas. */
+function useSource<T>(key: string | null, load: () => Promise<T>, label: string): Source<T> {
+  const [s, setS] = useState<{ data: T | null; loading: boolean; error: Fail | null }>({ data: null, loading: key !== null, error: null });
+  const seq = useRef(0);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const run = useCallback(async () => {
+    const id = ++seq.current;
+    setS((p) => ({ ...p, loading: true, error: null }));
+    try {
+      const data = await loadRef.current();
+      if (id === seq.current) setS({ data, loading: false, error: null });
+    } catch (e: any) {
+      console.warn(`[Reports] falló ${label}`, e?.status ?? "", e?.message ?? e);
+      if (id === seq.current) setS({ data: null, loading: false, error: e?.status === 403 ? "forbidden" : "error" });
+    }
+  }, [label]);
+  useEffect(() => { if (key !== null) run(); }, [key, run]);
+  return { ...s, reload: run };
+}
 
-/** Alias de colores que ya usaba el componente */
-const C = {
-  bg: ui.bg,
-  card: ui.card,
-  border: ui.border,
-  text: ui.text,
-  sub: ui.textMuted,
-  info: ui.info,
-  warn: ui.warn,
-  ok: ui.ok,
-};
+const list = <T,>(raw: unknown): T[] => (Array.isArray(raw) ? (raw as T[]) : []);
+const FORBIDDEN = "No tienes acceso a estos reportes.";
 
-/* ====================== Componente ====================== */
-export default function ReportsCompany() {
+/** Dinero con signo "−" (U+2212) cuando es negativo. */
+const signedMoney = (n: number, decimals: 0 | 2 = 2) => (n < 0 ? `−${formatMoney(-n, { decimals })}` : formatMoney(n, { decimals }));
+
+/** Error / 403 de un bloque. */
+function BlockError({ fail, what, onRetry, testID }: { fail: Fail; what: string; onRetry: () => void; testID: string }) {
+  return fail === "forbidden"
+    ? <ErrorState testID={testID} compact message={FORBIDDEN} description="Si necesitas verlos, pídelo al administrador de tu empresa." />
+    : <ErrorState testID={testID} compact message={`No pudimos cargar ${what}.`} onRetry={onRetry} />;
+}
+
+/** Rejilla de KPIs: 4 por fila en escritorio, 2×2 en móvil. */
+function KpiGrid({ children, cols }: { children: React.ReactNode[]; cols: number }) {
+  const rows: React.ReactNode[][] = [];
+  for (let i = 0; i < children.length; i += cols) rows.push(children.slice(i, i + cols));
+  return (
+    <View style={{ gap: space[3] }}>
+      {rows.map((r, i) => <View key={i} style={{ flexDirection: "row", gap: space[3] }}>{r}</View>)}
+    </View>
+  );
+}
+const kpiStyle = { flexBasis: 0, minWidth: 0 } as const;
+
+/** Título de sección dentro de una pestaña. */
+function Section({ title, caption, children, testID }: { title: string; caption?: string; children: React.ReactNode; testID?: string }) {
+  return (
+    <Card testID={testID}>
+      <View style={{ gap: 2 }}>
+        <Text accessibilityRole="header" aria-level={2} style={[type.h3, { color: color.text.primary }]}>{title}</Text>
+        {!!caption && <Text style={[type.caption, { color: color.text.muted }]}>{caption}</Text>}
+      </View>
+      {children}
+    </Card>
+  );
+}
+
+function ChartSkeleton() {
+  return <Skeleton width="100%" height={160} />;
+}
+
+export default function Reports() {
   const router = useRouter();
-  const { me, logout } = useApp();
+  const params = useLocalSearchParams<{ period?: string; boardId?: string; tab?: string }>();
+  const { me } = useApp();
   const toast = useToast();
-  const [csvBusy, setCsvBusy] = useState(false); // S8-03 (ARQ-25)
   const { width } = useWindowDimensions();
-  const isTablet = width >= 768 && width < 1024;
-  const isDesktop = width >= 1024;
-  const isMobile = !isTablet && !isDesktop;
-  const CONTAINER_W = isDesktop
-    ? 1152
-    : isTablet
-    ? Math.min(960, width - 32)
-    : Math.min(720, width - 24);
+  const isMobile = width < layout.breakpointMobile;
+  const kpiCols = isMobile ? 2 : 4;
 
-  // ---- ORGS (colonias) ----
-  const tenants = useMemo(
-    () =>
-      (me?.orgs ?? []).map((o: any) => ({
-        orgId: String(o.orgId),
-        name: String(o.name ?? o.orgId),
-      })),
-    [me]
-  );
-  const [orgId, setOrgId] = useState(() => tenants[0]?.orgId ?? "");
-  useEffect(() => {
-    // si cambia la lista (e.g., al loguear otro usuario)
-    if (!orgId && tenants[0]?.orgId) setOrgId(tenants[0].orgId);
-  }, [tenants, orgId]);
+  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const isSupervisor = highestRoleInOrg(me, orgId) === "SUPERVISOR";
 
-  // ---- FECHAS ----
-  const today = useMemo(() => new Date(), []);
-  const fromD = useMemo(
-    () => new Date(Date.now() - 29 * 24 * 3600 * 1000),
-    []
-  );
-  const [dateFrom, setDateFrom] = useState(fmtDate(fromD));
-  const [dateTo, setDateTo] = useState(fmtDate(today));
+  const options = useMemo(() => periodOptions(), []);
+  const period = isValidPeriod(params.period) ? params.period : options[0].value;
+  const tab: ReportsTab = TABS.includes(params.tab as ReportsTab) ? (params.tab as ReportsTab) : "collection";
+  const range = useMemo(() => periodRange(period), [period]);
+  const monthName = periodMonth(period);
+  const monthYear = periodLabel(period);
 
-  // ---- PERIODO (cobranza) ----
-  const currentPeriod = useMemo(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  }, []);
-  const [period, setPeriod] = useState(currentPeriod);
-  const shiftPeriod = (delta: number) => {
-    const [y, m] = period.split("-").map(Number);
-    const d = new Date(y, (m - 1) + delta, 1);
-    setPeriod(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+  const setFilter = (p: { period?: string; boardId?: string; tab?: ReportsTab }) => router.setParams(p as any);
+
+  // Pestañas ya abiertas: Trabajo y las categorías de Gastos se piden solo al abrir su pestaña.
+  const [visited, setVisited] = useState<Set<ReportsTab>>(() => new Set([tab]));
+  useEffect(() => { setVisited((v) => (v.has(tab) ? v : new Set([...v, tab]))); }, [tab]);
+
+  /* ---------- Fuentes ---------- */
+  const boardsSrc = useSource<BoardLite[]>(orgId || null,
+    async () => toBoards(await apiAuth(`/board/boards?orgId=${encodeURIComponent(orgId)}&size=200`, "GET")), "board/boards");
+  const boards = boardsSrc.data ?? [];
+  const selected = boards.find((b) => b.id === params.boardId) ?? null;
+  const visibleBoards = selected ? [selected] : boards;
+  const ready = !!boardsSrc.data;
+
+  const q = `orgId=${encodeURIComponent(orgId)}`;
+  const collectionSrc = useSource<CollectionDto[]>(ready ? period : null,
+    async () => list<CollectionDto>(await apiAuth(`/billing/stats/collection-by-board?${q}&period=${period}`, "GET")), "collection-by-board");
+  const expensesSrc = useSource<ExpenseDto[]>(ready ? period : null,
+    async () => list<ExpenseDto>(await apiAuth(`/billing/stats/expenses-by-board?${q}&period=${period}`, "GET")), "expenses-by-board");
+  const categoriesSrc = useSource<CategoryDto[]>(ready && visited.has("expenses") ? `${period}|${selected?.id ?? ""}` : null,
+    async () => list<CategoryDto>(await apiAuth(
+      `/billing/stats/expenses-by-category?${q}&period=${period}${selected ? `&boardId=${encodeURIComponent(selected.id)}` : ""}`, "GET")),
+    "expenses-by-category");
+  const workSrc = useSource<WorkDto>(ready && visited.has("work") ? period : null,
+    async () => ((await apiAuth(`/board/reports?${q}&from=${range.from}&to=${range.to}`, "GET")) ?? {}) as WorkDto, "board/reports");
+  // "Cobrado por mes": los 5 meses anteriores (el del periodo ya lo trae collectionSrc), al abrir Cobranza y con
+  // la cobranza del periodo cargada.
+  const trendSrc = useSource<Record<string, CollectionDto[]>>(
+    ready && visited.has("collection") && collectionSrc.data ? period : null,
+    async () => {
+      const prev = trendPeriods(period).slice(0, -1);
+      const res = await Promise.all(prev.map((p) => apiAuth(`/billing/stats/collection-by-board?${q}&period=${p}`, "GET")));
+      return Object.fromEntries(prev.map((p, i) => [p, list<CollectionDto>(res[i])]));
+    }, "collection-by-board (tendencia)");
+
+  /* ---------- Datos derivados ---------- */
+  const colRows = useMemo(() => collectionRows(visibleBoards, collectionSrc.data), [visibleBoards, collectionSrc.data]);
+  const colTot = collectionTotals(colRows);
+  const expRows = useMemo(() => expenseRows(visibleBoards, expensesSrc.data, collectionSrc.data), [visibleBoards, expensesSrc.data, collectionSrc.data]);
+  const expTotal = expRows.reduce((s, r) => s + r.expenses, 0);
+  const cats = useMemo(() => categoryRows(categoriesSrc.data), [categoriesSrc.data]);
+  const wRows = useMemo(() => workRows(visibleBoards, workSrc.data), [visibleBoards, workSrc.data]);
+  const wTot = selected ? workTotals(wRows) : {
+    open: workSrc.data?.open ?? 0, inProgress: workSrc.data?.inProgress ?? 0, overdue: workSrc.data?.overdue ?? 0, done: workSrc.data?.doneInPeriod ?? 0,
   };
+  const attentionItems = useMemo(() => (selected ? [] : attention(boards, {
+    collection: collectionSrc.data, expenses: expensesSrc.data, work: workSrc.data,
+  })), [selected, boards, collectionSrc.data, expensesSrc.data, workSrc.data]);
 
-  // ---- DATA ----
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<ReportRes | null>(null);
-  const [error, setError] = useState<string>("");
+  /* ---------- Navegación ---------- */
+  const boardParams = (b: { boardId: string; name: string }) => ({ boardId: b.boardId, orgId, boardName: b.name });
+  const go = (pathname: string, p: Record<string, string>) => router.push({ pathname, params: p } as any);
 
-  // ---- COBRANZA DE MENSUALIDADES (billing-api, por colonia) ----
-  const [boardNames, setBoardNames] = useState<Record<string, string>>({});
-  const [collection, setCollection] = useState<
-    Array<{ boardId: string; billed: number; collected: number; percentage: number }>
-  >([]);
-  const [collectionLoading, setCollectionLoading] = useState(false);
-  const [collectionError, setCollectionError] = useState("");
-
-  const loadCollection = async () => {
-    if (!orgId) return;
-    setCollectionLoading(true);
-    setCollectionError("");
+  /* ---------- Exportación ---------- */
+  const [exporting, setExporting] = useState(false);
+  const exportCsv = async () => {
+    setExporting(true);
     try {
-      const [boardsRaw, collectionRaw] = await Promise.all([
-        apiAuth(
-          `/board/boards?page=0&size=1000&orgId=${encodeURIComponent(orgId)}`,
-          "GET"
-        ),
-        apiAuth(
-          `/billing/stats/collection-by-board?orgId=${encodeURIComponent(
-            orgId
-          )}&period=${encodeURIComponent(period)}`,
-          "GET"
-        ),
-      ]);
-      const boardList = Array.isArray(boardsRaw) ? boardsRaw : boardsRaw?.content ?? [];
-      const names: Record<string, string> = {};
-      boardList.forEach((b: any) => {
-        names[String(b.id)] = String(b.name ?? b.id);
-      });
-      setBoardNames(names);
-
-      const rows = (Array.isArray(collectionRaw) ? collectionRaw : []).map(
-        (r: any) => ({
-          boardId: String(r.boardId),
-          billed: Number(r.billed ?? 0),
-          collected: Number(r.collected ?? 0),
-          percentage: Number(r.percentage ?? 0),
-        })
-      );
-      setCollection(rows);
+      if (tab === "work") {
+        await downloadAuthed(`/board/reports/export/csv?${q}&from=${range.from}&to=${range.to}`, csvFileName("trabajo", period));
+      } else {
+        const text = tab === "collection" ? collectionCsv(colRows) : expensesCsv(expRows);
+        const name = csvFileName(tab === "collection" ? "cobranza" : "gastos", period, selected?.name);
+        await saveBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), name);
+      }
     } catch (e: any) {
-      setCollectionError(e?.message ?? "Error cargando cobranza");
-    } finally {
-      setCollectionLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadCollection();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, period]);
-
-  // ---- GASTOS / EGRESOS (billing-api, por colonia) ----
-  const [expensesByBoard, setExpensesByBoard] = useState<
-    Array<{ boardId: string; totalExpenses: number }>
-  >([]);
-  const [expensesLoading, setExpensesLoading] = useState(false);
-  const [expensesError, setExpensesError] = useState("");
-
-  const loadExpenses = async () => {
-    if (!orgId) return;
-    setExpensesLoading(true);
-    setExpensesError("");
-    try {
-      const raw = await apiAuth(
-        `/billing/stats/expenses-by-board?orgId=${encodeURIComponent(
-          orgId
-        )}&period=${encodeURIComponent(period)}`,
-        "GET"
-      );
-      const rows = (Array.isArray(raw) ? raw : []).map((r: any) => ({
-        boardId: String(r.boardId),
-        totalExpenses: Number(r.totalExpenses ?? 0),
-      }));
-      setExpensesByBoard(rows);
-    } catch (e: any) {
-      setExpensesError(e?.message ?? "Error cargando egresos");
-    } finally {
-      setExpensesLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadExpenses();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, period]);
-
-  const expensesTotal = useMemo(
-    () => expensesByBoard.reduce((s, r) => s + r.totalExpenses, 0),
-    [expensesByBoard]
-  );
-
-  const expensesByColonyResolved = useMemo(
-    () =>
-      expensesByBoard
-        .map((r) => ({ ...r, name: boardNames[r.boardId] ?? r.boardId }))
-        .sort((a, b) => b.totalExpenses - a.totalExpenses),
-    [expensesByBoard, boardNames]
-  );
-
-  const collectionTotals = useMemo(() => {
-    const billed = collection.reduce((s, r) => s + r.billed, 0);
-    const collected = collection.reduce((s, r) => s + r.collected, 0);
-    const percentage = billed > 0 ? Math.round((collected * 1000) / billed) / 10 : 0;
-    return { billed, collected, pending: billed - collected, percentage };
-  }, [collection]);
-
-  const collectionByColonyResolved = useMemo(
-    () =>
-      collection
-        .map((r) => ({ ...r, name: boardNames[r.boardId] ?? r.boardId }))
-        .sort((a, b) => a.percentage - b.percentage),
-    [collection, boardNames]
-  );
-
-  const netResult = collectionTotals.collected - expensesTotal;
-
-  const money = (n: number) =>
-    n.toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
-
-  const load = async () => {
-    if (!orgId) return;
-    setLoading(true);
-    setError("");
-    try {
-      const q = new URLSearchParams({
-        orgId,
-        from: dateFrom,
-        to: dateTo,
-      }).toString();
-      const res = await apiAuth(`/board/reports?${q}`, "GET");
-
-      // --- Normaliza ---
-      const perDay = Array.isArray(res?.tasksPerDay)
-        ? res.tasksPerDay
-        : res?.perDay ?? [];
-      const perBoard = Array.isArray(res?.tasksPerBoard)
-        ? res.tasksPerBoard
-        : res?.perBoard ?? [];
-
-      // ---- Diccionario id -> nombre (org y board) ----
-      const idToName: Record<string, string> = {};
-      // 1) Colonias del usuario (orgId -> name)
-      (tenants ?? []).forEach(
-        (t) => (idToName[String(t.orgId)] = String(t.name))
-      );
-      // 2) Boards del período (boardId -> boardName si existe)
-      (perBoard ?? []).forEach((b: any) => {
-        const bid = String(b.boardId ?? "");
-        if (!bid) return;
-        idToName[bid] = String(
-          b.boardName ?? idToName[String(b.orgId ?? "")] ?? bid
-        );
-      });
-
-      const resolve = (s: any) => {
-        const key = String(s ?? "");
-        return idToName[key] ?? key;
-      };
-
-      const labels = perDay.map((d: any) => String(d.date ?? ""));
-      const completed = perDay.map((d: any) =>
-        Number(d.completed ?? d.count ?? 0)
-      );
-      const open = perDay.map((d: any) => Number(d.open ?? 0));
-      const overdue = perDay.map((d: any) => Number(d.overdue ?? 0));
-
-      // KPI base del backend
-      const kpis = {
-        activeColonies: Number(
-          res?.kpis?.activeColonies ?? res?.activeBoards ?? 0
-        ),
-        openTasks: Number(res?.kpis?.openTasks ?? res?.openTasks ?? 0),
-        overdueTasks: Number(
-          res?.kpis?.overdueTasks ?? res?.overdueTasks ?? 0
-        ),
-        completedTasks: Number(
-          res?.kpis?.completedTasks ?? res?.completedLast30d ?? 0
-        ),
-      };
-      const completionRate =
-        kpis.completedTasks + kpis.openTasks + kpis.overdueTasks > 0
-          ? kpis.completedTasks /
-            (kpis.completedTasks + kpis.openTasks + kpis.overdueTasks)
-          : 0;
-
-      // Dona
-      const statusPie =
-        (res?.statusPie ?? []).length > 0
-          ? res.statusPie.map((x: any) => ({
-              label: String(x.label),
-              value: Number(x.value),
-            }))
-          : [
-              { label: "Abiertas", value: kpis.openTasks },
-              { label: "Vencidas", value: kpis.overdueTasks },
-              { label: "Completadas", value: kpis.completedTasks },
-            ];
-
-      // Buckets
-      const overdueBuckets = (res?.overdueBuckets ?? []).map((x: any) => ({
-        label: String(x.label ?? ""),
-        value: Number(x.value ?? 0),
-      }));
-
-      // Por colonia
-      const totalBoard = perBoard.reduce(
-        (s: number, b: any) => s + Number(b.count ?? 0),
-        0
-      );
-
-      const overdueByColony =
-        (res?.overdueByColony ?? []).length > 0
-          ? res.overdueByColony.map((x: any) => ({
-              label: resolve(x.label),
-              value: Number(x.value ?? 0),
-            }))
-          : perBoard.map((b: any) => ({
-              label: resolve(b.boardId ?? b.orgId),
-              value: totalBoard
-                ? Math.round(
-                    ((Number(b.count ?? 0) as number) * 100) / totalBoard
-                  )
-                : 0,
-            }));
-
-      const topOverdueColonies =
-        (res?.topOverdueColonies ?? []).length > 0
-          ? res.topOverdueColonies.map((x: any) => ({
-              label: resolve(x.label),
-              value: Number(x.value ?? 0),
-            }))
-          : overdueByColony
-              .slice()
-              .sort((a: any, b: any) => b.value - a.value)
-              .slice(0, 5);
-
-      const d: ReportRes = {
-        kpis: { ...kpis, completionRate },
-        trend: { labels, open, overdue, completed },
-        statusPie,
-        overdueBuckets,
-        overdueByColony,
-        topOverdueColonies,
-        heatmap: {
-          days: res?.heatmap?.days ?? [],
-          hours: res?.heatmap?.hours ?? [],
-          matrix: res?.heatmap?.matrix ?? [],
-        },
-      };
-
-      setData(d);
-    } catch (e: any) {
-      setError(e?.message ?? "Error cargando reporte");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, dateFrom, dateTo]);
-
-  // ---- Export CSV (server-side) ----
-  // S8-03 (ARQ-25): la ruta real es /board/reports/export/csv y va con el token (→ blob); nada de enlaces sin auth.
-  async function exportCsvServer() {
-    if (!orgId) return;
-    setCsvBusy(true);
-    try {
-      const q = new URLSearchParams({ orgId, from: dateFrom, to: dateTo }).toString();
-      await downloadAuthed(`/board/reports/export/csv?${q}`, `reporte-condominios-${dateFrom}_${dateTo}.csv`);
-    } catch (e) {
-      console.error("No se pudo descargar el CSV de reportes", e);
+      console.warn("[Reports] falló la exportación", e?.status ?? "", e?.message ?? e);
       toast.show("No pudimos descargar el archivo.", "error");
     } finally {
-      setCsvBusy(false);
+      setExporting(false);
     }
-  }
-
-  // ---- Helpers UI ----
-  const card = (children: React.ReactNode, style: any = {}) => (
-    <View
-      style={{
-        backgroundColor: ui.card,
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 14,
-        padding: 14,
-        ...(isWeb
-          ? {
-              boxShadow: "0 4px 14px rgba(21,19,31,0.06)",
-            }
-          : {
-              shadowColor: "#000",
-              shadowOpacity: 0.35,
-              shadowRadius: 12,
-              elevation: 4,
-            }),
-        ...style,
-      }}
-    >
-      {children}
-    </View>
-  );
-
-  const Header = () => (
-    <View
-      style={{
-        alignItems: "center",
-        backgroundColor: ui.bgSoft,
-        borderBottomWidth: 1,
-        borderColor: ui.border,
-      }}
-    >
-      <View
-        style={{
-          width: CONTAINER_W,
-          paddingHorizontal: 16,
-          paddingVertical: isMobile ? 10 : 12,
-          flexDirection: isMobile ? "column" : "row",
-          alignItems: isMobile ? "flex-start" : "center",
-          justifyContent: "space-between",
-          gap: 10,
-        }}
-      >
-        <View>
-          <Text
-            style={{
-              fontSize: isTablet || isDesktop ? 18 : 17,
-              fontWeight: "800",
-              color: ui.text,
-            }}
-          >
-            Reportes y analítica
-          </Text>
-          <Text style={{ fontSize: 12, color: ui.textMuted }}>
-            Consulta el desempeño de tus condominios.
-          </Text>
-        </View>
-
-        {/* Acciones */}
-        <View
-          style={{
-            flexDirection: "row",
-            gap: 8,
-            flexWrap: "wrap",
-            alignItems: "center",
-          }}
-        >
-          <Button testID="reports-csv" variant="secondary" size="sm" icon="download-outline" label="Descargar CSV"
-            loading={csvBusy} onPress={exportCsvServer} />
-        </View>
-      </View>
-    </View>
-  );
-
-  const Filters = () => (
-    <View
-      style={{
-        alignItems: "center",
-        backgroundColor: ui.bgSoft,
-        borderBottomWidth: 1,
-        borderColor: ui.border,
-      }}
-    >
-      <View
-        style={{
-          width: CONTAINER_W,
-          paddingHorizontal: 16,
-          paddingVertical: 10,
-          gap: 8,
-        }}
-      >
-        <View
-          style={{
-            flexDirection: isMobile ? "column" : "row",
-            gap: 8,
-            alignItems: isMobile ? "stretch" : "center",
-            flexWrap: "wrap",
-          }}
-        >
-          {/* Org */}
-          {isWeb ? (
-            <select
-              value={orgId}
-              onChange={(e) => setOrgId(e.currentTarget.value)}
-              style={{
-                width: 280,
-                maxWidth: isMobile ? 240 : 320,
-                height: 40,
-                padding: "8px 12px",
-                borderRadius: 999,
-                border: `1px solid ${ui.border}`,
-                background: ui.bg,
-                fontSize: 13,
-                color: ui.text,
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                WebkitAppearance: "none" as any,
-                MozAppearance: "none" as any,
-                appearance: "none" as any,
-              }}
-              title={
-                tenants.find((t) => t.orgId === orgId)?.name || orgId
-              }
-            >
-              {tenants.map((t) => (
-                <option
-                  key={t.orgId}
-                  value={t.orgId}
-                  title={t.name}
-                >
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <TextInput
-              placeholder="orgId"
-              placeholderTextColor={ui.textMuted}
-              value={orgId}
-              onChangeText={setOrgId}
-              style={{
-                borderWidth: 1,
-                borderColor: ui.border,
-                padding: 10,
-                borderRadius: 999,
-                minWidth: 180,
-                backgroundColor: ui.bg,
-                color: ui.text,
-              }}
-            />
-          )}
-
-          {/* Fechas */}
-          {isWeb ? (
-            <>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.currentTarget.value)}
-                style={{
-                  padding: 9,
-                  borderRadius: 999,
-                  border: `1px solid ${ui.border}`,
-                  background: ui.bg,
-                  color: ui.text,
-                  fontSize: 13,
-                }}
-              />
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.currentTarget.value)}
-                style={{
-                  padding: 9,
-                  borderRadius: 999,
-                  border: `1px solid ${ui.border}`,
-                  background: ui.bg,
-                  color: ui.text,
-                  fontSize: 13,
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <TextInput
-                placeholder="YYYY-MM-DD (desde)"
-                placeholderTextColor={ui.textMuted}
-                value={dateFrom}
-                onChangeText={setDateFrom}
-                style={{
-                  borderWidth: 1,
-                  borderColor: ui.border,
-                  padding: 10,
-                  borderRadius: 999,
-                  minWidth: 140,
-                  backgroundColor: ui.bg,
-                  color: ui.text,
-                }}
-              />
-              <TextInput
-                placeholder="YYYY-MM-DD (hasta)"
-                placeholderTextColor={ui.textMuted}
-                value={dateTo}
-                onChangeText={setDateTo}
-                style={{
-                  borderWidth: 1,
-                  borderColor: ui.border,
-                  padding: 10,
-                  borderRadius: 999,
-                  minWidth: 140,
-                  backgroundColor: ui.bg,
-                  color: ui.text,
-                }}
-              />
-            </>
-          )}
-
-          <View style={{ marginLeft: isMobile ? 0 : "auto" }}>
-            <Chip text={loading ? "Actualizando…" : "Listo"} />
-          </View>
-        </View>
-      </View>
-    </View>
-  );
-
-  /* ====================== Cobranza de mensualidades ====================== */
-  const Collection = () => (
-    <View style={{ alignItems: "center" }}>
-      <View style={{ width: CONTAINER_W, gap: 12 }}>
-        <View
-          style={{
-            flexDirection: isMobile ? "column" : "row",
-            alignItems: isMobile ? "flex-start" : "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
-          <Text style={{ color: C.text, fontSize: 16, fontWeight: "800" }}>
-            Cobranza de mensualidades
-          </Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Pill label="◀" onPress={() => shiftPeriod(-1)} />
-            <Chip text={period} />
-            <Pill label="▶" onPress={() => shiftPeriod(1)} />
-            {collectionLoading && <ActivityIndicator color={C.info} />}
-          </View>
-        </View>
-
-        {!!collectionError && (
-          <Text style={{ color: "#B91C1C", fontSize: 12 }}>{collectionError}</Text>
-        )}
-
-        {/* General (todas las colonias) */}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-          <Kpi title="Facturado (general)" value={money(collectionTotals.billed)} tone="info" />
-          <Kpi title="Cobrado (general)" value={money(collectionTotals.collected)} tone="ok" />
-          <Kpi title="Pendiente (general)" value={money(collectionTotals.pending)} tone="warn" />
-          <Kpi
-            title="% de cobranza (general)"
-            value={`${collectionTotals.percentage}%`}
-            tone={collectionTotals.percentage >= 90 ? "ok" : "warn"}
-          />
-        </View>
-
-        {/* Por colonia */}
-        <View
-          style={{
-            backgroundColor: C.card,
-            borderWidth: 1,
-            borderColor: C.border,
-            borderRadius: 14,
-            padding: 14,
-            ...(isWeb
-              ? { boxShadow: "0 4px 14px rgba(21,19,31,0.06)" }
-              : { shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 12, elevation: 4 }),
-          }}
-        >
-          <Text style={{ color: C.text, fontWeight: "700", marginBottom: 10 }}>
-            Cobranza por colonia
-          </Text>
-          {collectionByColonyResolved.length === 0 ? (
-            <Text style={{ color: C.sub, fontSize: 12 }}>
-              Sin cargos registrados para este período.
-            </Text>
-          ) : (
-            collectionByColonyResolved.map((r) => (
-              <ProgressRow
-                key={r.boardId}
-                label={`${r.name} — ${money(r.collected)} / ${money(r.billed)}`}
-                value={r.percentage}
-              />
-            ))
-          )}
-        </View>
-      </View>
-    </View>
-  );
-
-  /* ====================== Gastos / egresos ====================== */
-  const Expenses = () => (
-    <View style={{ alignItems: "center" }}>
-      <View style={{ width: CONTAINER_W, gap: 12 }}>
-        <View
-          style={{
-            flexDirection: isMobile ? "column" : "row",
-            alignItems: isMobile ? "flex-start" : "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
-          <Text style={{ color: C.text, fontSize: 16, fontWeight: "800" }}>
-            Egresos y estado financiero
-          </Text>
-          {expensesLoading && <ActivityIndicator color={C.info} />}
-        </View>
-
-        {!!expensesError && (
-          <Text style={{ color: "#B91C1C", fontSize: 12 }}>{expensesError}</Text>
-        )}
-
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-          <Kpi title="Cobrado (general)" value={money(collectionTotals.collected)} tone="ok" />
-          <Kpi title="Egresos (general)" value={money(expensesTotal)} tone="warn" />
-          <Kpi
-            title="Resultado neto"
-            value={money(netResult)}
-            tone={netResult >= 0 ? "ok" : "warn"}
-          />
-        </View>
-
-        <View
-          style={{
-            backgroundColor: C.card,
-            borderWidth: 1,
-            borderColor: C.border,
-            borderRadius: 14,
-            padding: 14,
-            ...(isWeb
-              ? { boxShadow: "0 4px 14px rgba(21,19,31,0.06)" }
-              : { shadowColor: "#000", shadowOpacity: 0.35, shadowRadius: 12, elevation: 4 }),
-          }}
-        >
-          <Text style={{ color: C.text, fontWeight: "700", marginBottom: 10 }}>
-            Egresos por colonia
-          </Text>
-          {expensesByColonyResolved.length === 0 ? (
-            <Text style={{ color: C.sub, fontSize: 12 }}>
-              Sin egresos registrados para este período.
-            </Text>
-          ) : (
-            expensesByColonyResolved.map((r) => (
-              <View
-                key={r.boardId}
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  paddingVertical: 6,
-                  borderBottomWidth: 1,
-                  borderBottomColor: C.border,
-                }}
-              >
-                <Text style={{ color: C.text, fontSize: 13 }}>{r.name}</Text>
-                <Text style={{ color: C.text, fontSize: 13, fontWeight: "700" }}>
-                  {money(r.totalExpenses)}
-                </Text>
-              </View>
-            ))
-          )}
-        </View>
-      </View>
-    </View>
-  );
-
-  const k = data?.kpis ?? {};
-  const trend = data?.trend ?? {
-    labels: [],
-    open: [],
-    overdue: [],
-    completed: [],
   };
 
-  const xTicks =
-    trend.labels.length > 10
-      ? trend.labels.filter(
-          (_, i) => i % Math.ceil(trend.labels.length / 8) === 0
-        )
-      : trend.labels;
-
-  const yMax = Math.max(
-    1,
-    ...trend.open.map((n) => n || 0),
-    ...trend.overdue.map((n) => n || 0),
-    ...trend.completed.map((n) => n || 0)
-  );
-
-  // ======== Resolver nombres de colonias (por si llegan ids) ========
-  const idToName = useMemo(() => {
-    const dict: Record<string, string> = {};
-    (tenants ?? []).forEach((t) => (dict[t.orgId] = t.name));
-    return dict;
-  }, [tenants]);
-
-  const resolveColonyLabel = (label: string) =>
-    idToName[label] ?? label;
-
-  const overdueByColonyResolved =
-    (data?.overdueByColony ?? []).map((r) => ({
-      ...r,
-      label: resolveColonyLabel(r.label),
-    })) ?? [];
-
-  const topOverdueColoniesResolved =
-    (data?.topOverdueColonies ?? []).map((r) => ({
-      ...r,
-      label: resolveColonyLabel(r.label),
-    })) ?? [];
-
-  /* ====================== RENDER ====================== */
-  if (isWeb) {
-    // 🔹 Web: el ScrollView llena el alto disponible dentro del layout
-    // (no 100vh: esta pantalla vive anidada en SidebarShell, que ya reserva
-    // padding alrededor del contenido; 100vh se pasaba de ese espacio y
-    // recortaba el final de la pantalla por el overflow:hidden del shell).
+  /* ---------- Pestaña Cobranza ---------- */
+  const rateTone = collectionTone(colTot.pct);
+  const collectionTab = () => {
+    const src = collectionSrc;
+    if (src.error) return <Card><BlockError fail={src.error} what="la cobranza" onRetry={src.reload} testID="reports-error-collection" /></Card>;
+    if (!src.data) return <View testID="reports-loading-collection" style={{ gap: space[4] }}><LoadingState variant="cards" rows={4} /><ChartSkeleton /><LoadingState variant="list" /></View>;
+    if (colTot.billed <= 0) {
+      return <Card><EmptyState testID="reports-empty-collection" icon="receipt-outline" title={`Sin cuotas en ${monthYear}`}
+        description="Cuando generes las cuotas del mes, aquí verás cuánto se ha cobrado." /></Card>;
+    }
+    const billedRows = colRows.filter((r) => r.billed > 0);
+    const trend = trendPeriods(period).map((p) => {
+      const raw = p === period ? src.data : trendSrc.data?.[p];
+      const rows = collectionRows(visibleBoards, raw);
+      const t = collectionTotals(rows);
+      return { key: p, label: periodShort(p), value: t.collected, trackValue: t.billed, valueLabel: t.billed > 0 ? `${Math.round(t.pct)} %` : "—" };
+    });
     return (
-      <ScrollView
-        style={{ height: "100%", backgroundColor: C.bg } as any}
-        contentContainerStyle={{
-          padding: 12,
-          gap: 12,
-          paddingBottom: 40,
-        }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Header />
-        <Filters />
-        <View style={{ alignItems: "center" }}>
-          <View style={{ width: CONTAINER_W, maxWidth: "100%" }}>
-            <WorkReportCard boards={boardNames} orgId={orgId} />
-          </View>
-        </View>
-
-        <Collection />
-
-        <Expenses />
-
-        <View style={{ alignItems: "center" }}>
-          <View style={{ width: CONTAINER_W, padding: 16 }}>
-            {error
-              ? card(
-                  <Text style={{ color: "#B91C1C" }}>
-                    {error}
-                  </Text>,
-                  { marginBottom: 12 }
-                )
-              : null}
-
-            {/* KPI Cards */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              <Kpi
-                title="Colonias activas"
-                value={k.activeColonies ?? 0}
-                tag="Resumen"
-                tone="info"
-              />
-              <Kpi
-                title="Tareas abiertas"
-                value={k.openTasks ?? 0}
-                tag="Revisar"
-                tone="warn"
-              />
-              <Kpi
-                title="Vencidas"
-                value={k.overdueTasks ?? 0}
-                tag="Revisar"
-                tone="warn"
-              />
-              <Kpi
-                title="Completadas"
-                value={k.completedTasks ?? 0}
-                tag={`${Math.round(
-                  (k.completionRate ?? 0) * 100
-                )}%`}
-                tone="ok"
-              />
-            </View>
-
-            {/* Trend + Donut */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              {card(
-                <>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      marginBottom: 6,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontWeight: "800",
-                        fontSize: 16,
-                        color: C.text,
-                      }}
-                    >
-                      Tendencia de tareas (últimos 30 días)
-                    </Text>
-                  </View>
-
-                  <VictoryChart
-                    padding={{
-                      top: 28,
-                      left: 40,
-                      right: 20,
-                      bottom: 34,
-                    }}
-                    height={240}
-                    theme={VictoryTheme.material}
-                    domain={{ y: [0, yMax * 1.15] }}
-                  >
-                    <VictoryAxis
-                      tickValues={xTicks}
-                      tickFormat={(t) => String(t).slice(5)}
-                      style={{
-                        axis: { stroke: "#334155" },
-                        grid: { stroke: "#1F2937", strokeDasharray: "4" },
-                        tickLabels: {
-                          fontSize: 10,
-                          fill: "#CBD5F5",
-                        },
-                      }}
-                    />
-                    <VictoryAxis
-                      dependentAxis
-                      style={{
-                        axis: { stroke: "#334155" },
-                        grid: { stroke: "#1F2937", strokeDasharray: "4" },
-                        tickLabels: {
-                          fontSize: 10,
-                          fill: "#CBD5F5",
-                        },
-                      }}
-                    />
-                    <VictoryGroup>
-                      <VictoryArea
-                        data={zip(trend.labels, trend.completed)}
-                        interpolation="monotoneX"
-                        style={{
-                          data: {
-                            opacity: 0.3,
-                          },
-                        }}
-                      />
-                      <VictoryLine
-                        data={zip(trend.labels, trend.overdue)}
-                        interpolation="monotoneX"
-                        style={{
-                          data: {
-                            strokeWidth: 2,
-                          },
-                        }}
-                      />
-                      <VictoryLine
-                        data={zip(trend.labels, trend.open)}
-                        interpolation="monotoneX"
-                        style={{
-                          data: {
-                            strokeWidth: 2,
-                          },
-                        }}
-                      />
-                    </VictoryGroup>
-                    <VictoryLegend
-                      x={24}
-                      y={8}
-                      orientation="horizontal"
-                      gutter={14}
-                      style={{
-                        labels: {
-                          fontSize: 10,
-                          fill: "#4B5563",
-                        },
-                      }}
-                      data={[
-                        { name: "Completadas" },
-                        { name: "Vencidas" },
-                        { name: "Abiertas" },
-                      ]}
-                    />
-                  </VictoryChart>
-                </>,
-                { flex: 1, minWidth: 320 }
+      <View style={{ gap: space[4] }}>
+        <KpiGrid cols={kpiCols}>{[
+          <KpiCard key="b" testID="reports-kpi-billed" style={kpiStyle} label="Facturado" icon="document-text-outline" loading={src.loading}
+            value={formatMoney(colTot.billed, { decimals: 0 })} caption={`Cuotas de ${monthName}`} />,
+          <KpiCard key="c" testID="reports-kpi-collected" style={kpiStyle} label="Cobrado" tone="success" icon="cash-outline" loading={src.loading}
+            value={formatMoney(colTot.collected, { decimals: 0 })} caption="de esas cuotas" />,
+          <KpiCard key="p" testID="reports-kpi-pending" style={kpiStyle} label="Pendiente de cobro" tone={colTot.pending > 0 ? "warning" : "neutral"} icon="time-outline"
+            loading={src.loading} value={formatMoney(colTot.pending, { decimals: 0 })}
+            caption={`${colTot.withBalance} ${colTot.withBalance === 1 ? "condominio" : "condominios"} con saldo`} />,
+          <KpiCard key="r" testID="reports-kpi-rate" style={kpiStyle} label="Cobranza" tone={rateTone.tone} icon="pie-chart-outline" loading={src.loading}
+            value={formatPercent(colTot.pct)}
+            caption={<Badge testID="reports-kpi-rate-tone" size="sm" tone={rateTone.tone} icon={rateTone.icon} label={rateTone.label} />} />,
+        ]}</KpiGrid>
+        <Section title="Cobranza por condominio" caption={`Cobrado contra facturado de las cuotas de ${monthYear}, de peor a mejor.`}>
+          <HBarList testID="reports-chart-collection"
+            accessibilityLabel={`Cobranza por condominio: ${billedRows.map((r) => `${r.name} ${formatPercent(r.pct)}`).join(", ")}.`}
+            items={billedRows.map((r) => {
+              const t = collectionTone(r.pct);
+              return { key: r.boardId, label: r.name, pct: r.pct, tone: t.tone === "neutral" ? undefined : t.tone,
+                valueLabel: `${formatPercent(r.pct)} · ${formatMoney(r.collected, { decimals: 0 })} de ${formatMoney(r.billed, { decimals: 0 })}`,
+                badge: { label: t.label, tone: t.tone, icon: t.icon } };
+            })} />
+        </Section>
+        {width >= 360 && (
+          <Section title="Cobrado por mes" caption={`Últimos 6 meses hasta ${monthYear}. El % es lo cobrado de lo facturado.`}>
+            {trendSrc.error ? <BlockError fail={trendSrc.error} what="los meses anteriores" onRetry={trendSrc.reload} testID="reports-error-collection-trend" />
+              : !trendSrc.data ? <ChartSkeleton /> : (
+                <View style={{ gap: space[3] }}>
+                  <ColumnChart testID="reports-chart-collection-trend"
+                    accessibilityLabel={`Cobrado por mes: ${trend.map((t) => `${t.label} ${formatMoney(t.value, { decimals: 0 })} de ${formatMoney(t.trackValue, { decimals: 0 })}`).join(", ")}.`}
+                    items={trend} />
+                  <Legend items={[{ label: "Cobrado", swatch: color.action.primary }, { label: "Facturado", swatch: color.bg.sunken }]} />
+                </View>
               )}
+          </Section>
+        )}
+        <Card title="Detalle por condominio" padding="none" testID="reports-table-collection-card">
+          <DataTable testID="reports-table-collection" accessibilityLabel={`Cobranza por condominio de ${monthYear}`}
+            rows={colRows} rowKey={(r) => r.boardId}
+            onRowPress={(r) => go("/(company)/board-billing", boardParams(r))} rowLabel={(r) => `Ver cobranza de ${r.name}`}
+            columns={[
+              { key: "name", header: "Condominio", flex: 2, render: (r) => <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{r.name}</Text> },
+              { key: "billed", header: "Facturado", align: "right", render: (r) => formatMoney(r.billed) },
+              { key: "collected", header: "Cobrado", align: "right", render: (r) => formatMoney(r.collected) },
+              { key: "pending", header: "Pendiente", align: "right", render: (r) => formatMoney(r.pending) },
+              { key: "rate", header: "Cobranza", align: "right", render: (r) => rateBadge(r.billed, r.pct) },
+            ]}
+            mobileRow={(r) => ({
+              title: r.name,
+              subtitle: r.billed > 0 ? `${formatMoney(r.collected, { decimals: 0 })} de ${formatMoney(r.billed, { decimals: 0 })}` : "Sin cuotas este mes",
+              trailing: rateBadge(r.billed, r.pct),
+              onPress: () => go("/(company)/board-billing", boardParams(r)),
+            })} />
+        </Card>
+      </View>
+    );
+  };
 
-              {card(
-                (() => {
-                  const W = isDesktop
-                    ? (CONTAINER_W - 16) / 2
-                    : CONTAINER_W - 32;
-                  const pieSize = Math.max(
-                    220,
-                    Math.min(360, Math.floor(W * 0.72))
-                  );
-                  const inner = Math.floor(pieSize * 0.46);
-                  const font = Math.max(
-                    11,
-                    Math.min(14, Math.floor(pieSize * 0.04))
-                  );
-
-                  const PALETTE: Record<string, string> = {
-                    Abiertas: "#2563EB",
-                    "En progreso": "#7C3AED",
-                    Vencidas: "#F59E0B",
-                    Completadas: "#16A34A",
-                    Canceladas: "#EF4444",
-                    _default: "#64748B",
-                  };
-
-                  const raw = (data?.statusPie ?? []).map((x) => ({
-                    x: String(x.label ?? ""),
-                    y: Number.isFinite(Number(x.value))
-                      ? Math.max(0, Number(x.value))
-                      : 0,
-                  }));
-                  const sum = raw.reduce((s, d) => s + d.y, 0);
-                  const pieData = raw.filter((d) => d.y > 0);
-                  const colorScale = pieData.map(
-                    (d) => PALETTE[d.x] ?? PALETTE._default
-                  );
-
-                  return (
-                    <>
-                      <Text
-                        style={{
-                          fontWeight: "800",
-                          fontSize: 16,
-                          marginBottom: 6,
-                          color: C.text,
-                        }}
-                      >
-                        Estado actual
-                      </Text>
-                      <View
-                        style={{
-                          backgroundColor: ui.card,
-                          borderRadius: 12,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          minHeight: pieSize + 12,
-                          paddingVertical: 6,
-                        }}
-                      >
-                        {!sum || !pieData.length ? (
-                          <Text style={{ color: C.sub }}>
-                            Sin datos para el periodo
-                          </Text>
-                        ) : (
-                          <VictoryPie
-                            data={pieData}
-                            height={pieSize}
-                            width={pieSize}
-                            innerRadius={inner}
-                            padAngle={1}
-                            cornerRadius={4}
-                            colorScale={colorScale}
-                            labels={({ datum }) =>
-                              `${datum.x} ${Math.round(
-                                (datum.y / sum) * 100
-                              )}%`
-                            }
-                            labelRadius={({ radius }) => radius - 18}
-                            style={{
-                              labels: {
-                                fontSize: font,
-                                fill: "#4B5563",
-                                fontWeight: 500,
-                                padding: 4,
-                              },
-                            }}
-                            animate={{ duration: 600 }}
-                          />
-                        )}
-                      </View>
-                    </>
-                  );
-                })(),
-                { flex: 1, minWidth: 320 }
-              )}
-            </View>
-
-            {/* Atraso por colonia + Top colonias */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Atraso por colonia
-                  </Text>
-                  {overdueByColonyResolved.map((r) => (
-                    <MiniBar
-                      key={`${r.label}-${r.value}`}
-                      label={r.label}
-                      value={r.value}
-                    />
-                  ))}
-                  <Text
-                    style={{
-                      color: C.sub,
-                      fontSize: 12,
-                      marginTop: 10,
-                    }}
-                  >
-                    Nota: Las tareas vencidas omiten los tiempos de
-                    revisión.
-                  </Text>
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Top colonias con más vencidas
-                  </Text>
-                  {topOverdueColoniesResolved.map((r) => (
-                    <RankRow
-                      key={`${r.label}-${r.value}`}
-                      label={r.label}
-                      value={r.value}
-                    />
-                  ))}
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-            </View>
-
-            {loading && (
-              <View
-                style={{
-                  alignItems: "center",
-                  paddingVertical: 12,
-                }}
-              >
-                <ActivityIndicator color={ui.primary} />
-              </View>
+  /* ---------- Pestaña Gastos ---------- */
+  const balance = colTot.collected - expTotal;
+  const expensesTab = () => {
+    const src = expensesSrc;
+    const fail = src.error ?? (collectionSrc.error ? collectionSrc.error : null);
+    if (fail) {
+      const retry = () => { if (src.error) src.reload(); if (collectionSrc.error) collectionSrc.reload(); };
+      return <Card><BlockError fail={fail} what="los gastos" onRetry={retry} testID="reports-error-expenses" /></Card>;
+    }
+    if (!src.data || !collectionSrc.data) return <View testID="reports-loading-expenses" style={{ gap: space[4] }}><LoadingState variant="cards" rows={3} /><ChartSkeleton /><LoadingState variant="list" /></View>;
+    if (expTotal <= 0) {
+      return <Card><EmptyState testID="reports-empty-expenses" icon="wallet-outline" title={`Sin egresos en ${monthYear}`}
+        description="Los egresos que registres en cada condominio aparecerán aquí." /></Card>;
+    }
+    const loading = src.loading || collectionSrc.loading;
+    return (
+      <View style={{ gap: space[4] }}>
+        <KpiGrid cols={isMobile ? 2 : 3}>{[
+          <KpiCard key="e" testID="reports-kpi-expenses" style={kpiStyle} label="Egresos" icon="wallet-outline" loading={loading}
+            value={formatMoney(expTotal, { decimals: 0 })} caption={monthYear} />,
+          <KpiCard key="c" testID="reports-kpi-collected-2" style={kpiStyle} label="Cobrado" tone="success" icon="cash-outline" loading={loading}
+            value={formatMoney(colTot.collected, { decimals: 0 })} caption="Cuotas del mes" />,
+          ...(isMobile ? [] : [balanceKpi(loading)]),
+        ]}</KpiGrid>
+        {isMobile && <View style={{ flexDirection: "row" }}>{balanceKpi(loading)}</View>}
+        <Section title="¿En qué se gastó?" caption={`Egresos por categoría en ${monthYear}${selected ? ` · ${selected.name}` : ""}.`}>
+          {categoriesSrc.error ? <BlockError fail={categoriesSrc.error} what="las categorías" onRetry={categoriesSrc.reload} testID="reports-error-categories" />
+            : !categoriesSrc.data ? <ChartSkeleton /> : cats.length === 0 ? (
+              <Text style={[type.body, { color: color.text.muted }]}>Sin egresos por categoría en este periodo.</Text>
+            ) : (
+              <HBarList testID="reports-chart-categories"
+                accessibilityLabel={`¿En qué se gastó?: ${cats.map((c) => `${c.label} ${formatMoney(c.total, { decimals: 0 })}`).join(", ")}.`}
+                items={cats.map((c) => ({ key: c.key, label: c.label, pct: (c.total / cats[0].total) * 100,
+                  valueLabel: `${formatMoney(c.total, { decimals: 0 })} · ${formatPercent(c.share)}` }))} />
             )}
-          </View>
-        </View>
-      </ScrollView>
+        </Section>
+        <Card title="Detalle por condominio" padding="none">
+          <DataTable testID="reports-table-expenses" accessibilityLabel={`Egresos por condominio de ${monthYear}`}
+            rows={expRows} rowKey={(r) => r.boardId}
+            onRowPress={(r) => go("/(company)/board-expenses", boardParams(r))} rowLabel={(r) => `Ver egresos de ${r.name}`}
+            columns={[
+              { key: "name", header: "Condominio", flex: 2, render: (r) => <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{r.name}</Text> },
+              { key: "expenses", header: "Egresos", align: "right", render: (r) => formatMoney(r.expenses) },
+              { key: "collected", header: "Cobrado", align: "right", render: (r) => formatMoney(r.collected) },
+              { key: "balance", header: "Cobrado menos egresos", flex: 1.4, align: "right", render: (r) => signedText(r.balance) },
+              { key: "share", header: "% del total de egresos", flex: 1.2, align: "right", render: (r) => formatPercent(r.share) },
+            ]}
+            mobileRow={(r) => ({
+              title: r.name,
+              subtitle: `Egresos ${formatMoney(r.expenses, { decimals: 0 })} · ${formatPercent(r.share)} del total`,
+              trailing: signedText(r.balance),
+              onPress: () => go("/(company)/board-expenses", boardParams(r)),
+            })} />
+        </Card>
+      </View>
+    );
+  };
+  function balanceKpi(loading: boolean) {
+    const ok = balance >= 0;
+    return (
+      <KpiCard key="bal" testID="reports-kpi-balance" style={kpiStyle} label="Cobrado menos egresos" tone={ok ? "success" : "error"}
+        icon={ok ? "trending-up-outline" : "trending-down-outline"} loading={loading} value={signedMoney(balance, 0)}
+        caption={ok ? "Alcanzó para los gastos" : `Faltaron ${formatMoney(-balance, { decimals: 0 })}`} />
     );
   }
 
-  // 🔹 iOS / Android: View + ScrollView con flex:1
-  return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <Header />
-      <Filters />
-      <View style={{ padding: 12 }}>
-        <WorkReportCard boards={boardNames} orgId={orgId} />
+  /* ---------- Pestaña Trabajo ---------- */
+  const workTab = () => {
+    const src = workSrc;
+    if (src.error) return <Card><BlockError fail={src.error} what="el trabajo" onRetry={src.reload} testID="reports-error-work" /></Card>;
+    if (!src.data) return <View testID="reports-loading-work" style={{ gap: space[4] }}><LoadingState variant="cards" rows={4} /><ChartSkeleton /><LoadingState variant="list" /></View>;
+    if (wTot.open === 0 && wTot.done === 0) {
+      return <Card><EmptyState testID="reports-empty-work" icon="checkmark-done-outline" title={`Sin tareas en ${monthYear}`}
+        description="No hay tareas abiertas ni terminadas en este periodo." /></Card>;
+    }
+    const perDay = selected ? null : src.data.perDayDone; // por condominio no hay serie diaria: no se dibuja
+    const weeks = perDay ? weeksOfMonth(period, perDay) : [];
+    const reportParams = (r: { boardId: string; name: string }) => ({ ...boardParams(r), from: range.from, to: range.monthEnd });
+    return (
+      <View style={{ gap: space[4] }}>
+        <Text testID="reports-work-caption" style={[type.caption, { color: color.text.muted }]}>
+          {`Abiertas y vencidas al ${formatDate(new Date())}; terminadas en ${monthYear}.`}
+        </Text>
+        <KpiGrid cols={kpiCols}>{[
+          <KpiCard key="o" testID="reports-kpi-open" style={kpiStyle} label="Abiertas" tone="info" icon="time-outline" loading={src.loading}
+            value={String(wTot.open)} caption={`${wTot.inProgress} en curso`} />,
+          <KpiCard key="v" testID="reports-kpi-overdue" style={kpiStyle} label="Vencidas" tone={wTot.overdue > 0 ? "error" : "neutral"} icon="alert-circle-outline"
+            loading={src.loading} value={String(wTot.overdue)} caption={wTot.overdue > 0 ? "con fecha límite pasada" : "Ninguna vencida"} />,
+          <KpiCard key="d" testID="reports-kpi-done" style={kpiStyle} label="Terminadas" tone="success" icon="checkmark-circle" loading={src.loading}
+            value={String(wTot.done)} caption={`en ${monthName}`} />,
+          <KpiCard key="a" testID="reports-kpi-avg" style={kpiStyle} label="Tiempo de cierre" icon="hourglass-outline" loading={src.loading}
+            value={selected ? "—" : avgDays(src.data.avgCloseDays)} caption={selected ? "solo para todos los condominios" : "promedio de las terminadas"} />,
+        ]}</KpiGrid>
+        {perDay && (
+          <Section title="Terminadas por semana" caption={`Semanas de lunes a domingo de ${monthYear}.`}>
+            <ColumnChart testID="reports-chart-done-weekly" fill={color.feedback.success.solid}
+              accessibilityLabel={`Terminadas por semana: ${weeks.map((w) => `${w.label} ${w.value}`).join(", ")}.`}
+              items={weeks.map((w) => ({ key: w.key, label: w.label, value: w.value, valueLabel: String(w.value) }))} />
+          </Section>
+        )}
+        <Card title="Detalle por condominio" padding="none">
+          <DataTable testID="reports-table-work" accessibilityLabel={`Trabajo por condominio de ${monthYear}`}
+            rows={wRows} rowKey={(r) => r.boardId}
+            columns={[
+              { key: "name", header: "Condominio", flex: 2, render: (r) => <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{r.name}</Text> },
+              { key: "open", header: "Abiertas", align: "right", render: (r) => String(r.open) },
+              { key: "overdue", header: "Vencidas", align: "right", render: (r) => r.overdue > 0
+                ? <Badge size="sm" tone="error" icon="alert-circle-outline" label={String(r.overdue)} />
+                : <Text style={[type.body, { color: color.text.muted }]}>0</Text> },
+              { key: "done", header: "Terminadas", align: "right", render: (r) => String(r.done) },
+              { key: "actions", header: "Acciones", flex: 3.2, render: (r) => (
+                <View style={{ flexDirection: "row", gap: space[1], flexWrap: "wrap" }}>
+                  <Button testID={`reports-work-tasks-${r.boardId}`} variant="ghost" label="Ver tareas" accessibilityLabel={`Ver tareas de ${r.name}`}
+                    onPress={() => go("/(company)/board-tasks", boardParams(r))} />
+                  <Button testID={`reports-work-report-${r.boardId}`} variant="ghost" icon="document-text-outline" label="Reporte para el comité"
+                    accessibilityLabel={`Reporte para el comité de ${r.name}`} onPress={() => go("/(company)/board-report", reportParams(r))} />
+                </View>
+              ) },
+            ]}
+            // Móvil: dos botones de ícono en lugar de fila pulsable con un botón dentro (axe: nested-interactive).
+            mobileRow={(r) => ({
+              title: r.name,
+              subtitle: `${r.open} abiertas · ${r.overdue} vencidas · ${r.done} terminadas`,
+              trailing: (
+                <View style={{ flexDirection: "row", gap: space[2] }}>
+                  <IconButton testID={`reports-work-tasks-${r.boardId}`} icon="list-outline" accessibilityLabel={`Ver tareas de ${r.name}`}
+                    onPress={() => go("/(company)/board-tasks", boardParams(r))} />
+                  <IconButton testID={`reports-work-report-${r.boardId}`} icon="document-text-outline"
+                    accessibilityLabel={`Reporte para el comité de ${r.name}`} onPress={() => go("/(company)/board-report", reportParams(r))} />
+                </View>
+              ),
+            })} />
+        </Card>
       </View>
+    );
+  };
 
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{
-          padding: 12,
-          gap: 12,
-          paddingBottom: 40,
-        }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Collection />
+  /* ---------- Página ---------- */
+  const subtitle = isSupervisor
+    ? "Cobranza, gastos y trabajo de los condominios que supervisas."
+    : "Cobranza, gastos y trabajo de tus condominios por mes.";
+  const exportButton = (
+    <Button testID="reports-csv" variant="secondary" icon="download-outline" label="Exportar CSV" loading={exporting}
+      onPress={exportCsv} fullWidth={isMobile} disabled={!ready} />
+  );
 
-        <Expenses />
-
-        <View style={{ alignItems: "center" }}>
-          <View style={{ width: CONTAINER_W, padding: 16 }}>
-            {error
-              ? card(
-                  <Text style={{ color: "#B91C1C" }}>
-                    {error}
-                  </Text>,
-                  { marginBottom: 12 }
-                )
-              : null}
-
-            {/* KPI Cards */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              <Kpi
-                title="Colonias activas"
-                value={k.activeColonies ?? 0}
-                tag="Resumen"
-                tone="info"
-              />
-              <Kpi
-                title="Tareas abiertas"
-                value={k.openTasks ?? 0}
-                tag="Revisar"
-                tone="warn"
-              />
-              <Kpi
-                title="Vencidas"
-                value={k.overdueTasks ?? 0}
-                tag="Revisar"
-                tone="warn"
-              />
-              <Kpi
-                title="Completadas"
-                value={k.completedTasks ?? 0}
-                tag={`${Math.round(
-                  (k.completionRate ?? 0) * 100
-                )}%`}
-                tone="ok"
-              />
+  let body: React.ReactNode;
+  if (boardsSrc.error) {
+    body = <Card><BlockError fail={boardsSrc.error} what="tus condominios" onRetry={boardsSrc.reload} testID="reports-error-boards" /></Card>;
+  } else if (!ready) {
+    body = <LoadingState testID="reports-loading-boards" variant="cards" rows={4} />;
+  } else if (boards.length === 0) {
+    body = <Card><EmptyState testID="reports-empty-boards" icon="business-outline" title="Aún no tienes condominios"
+      action={{ label: "Ir a Condominios", onPress: () => router.push("/(company)/boards") }} /></Card>;
+  } else {
+    body = (
+      <View style={{ gap: space[4] }}>
+        <Card testID="reports-filters">
+          <View style={{ flexDirection: isMobile ? "column" : "row", gap: space[4] }}>
+            <View style={{ width: isMobile ? "100%" : 280 }}>
+              <Select testID="reports-period" label="Periodo" value={period} options={options} onChange={(v) => setFilter({ period: v })} />
             </View>
-
-            {/* Trend + Donut */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              {card(
-                <>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      marginBottom: 6,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontWeight: "800",
-                        fontSize: 16,
-                        color: C.text,
-                      }}
-                    >
-                      Tendencia de tareas (últimos 30 días)
-                    </Text>
-                  </View>
-
-                  <VictoryChart
-                    padding={{
-                      top: 28,
-                      left: 40,
-                      right: 20,
-                      bottom: 34,
-                    }}
-                    height={240}
-                    theme={VictoryTheme.material}
-                    domain={{ y: [0, yMax * 1.15] }}
-                  >
-                    <VictoryAxis
-                      tickValues={xTicks}
-                      tickFormat={(t) => String(t).slice(5)}
-                      style={{
-                        axis: { stroke: "#334155" },
-                        grid: { stroke: "#1F2937", strokeDasharray: "4" },
-                        tickLabels: {
-                          fontSize: 10,
-                          fill: "#CBD5F5",
-                        },
-                      }}
-                    />
-                    <VictoryAxis
-                      dependentAxis
-                      style={{
-                        axis: { stroke: "#334155" },
-                        grid: { stroke: "#1F2937", strokeDasharray: "4" },
-                        tickLabels: {
-                          fontSize: 10,
-                          fill: "#CBD5F5",
-                        },
-                      }}
-                    />
-                    <VictoryGroup>
-                      <VictoryArea
-                        data={zip(trend.labels, trend.completed)}
-                        interpolation="monotoneX"
-                        style={{
-                          data: {
-                            opacity: 0.3,
-                          },
-                        }}
-                      />
-                      <VictoryLine
-                        data={zip(trend.labels, trend.overdue)}
-                        interpolation="monotoneX"
-                        style={{
-                          data: {
-                            strokeWidth: 2,
-                          },
-                        }}
-                      />
-                      <VictoryLine
-                        data={zip(trend.labels, trend.open)}
-                        interpolation="monotoneX"
-                        style={{
-                          data: {
-                            strokeWidth: 2,
-                          },
-                        }}
-                      />
-                    </VictoryGroup>
-                    <VictoryLegend
-                      x={24}
-                      y={8}
-                      orientation="horizontal"
-                      gutter={14}
-                      style={{
-                        labels: {
-                          fontSize: 10,
-                          fill: "#4B5563",
-                        },
-                      }}
-                      data={[
-                        { name: "Completadas" },
-                        { name: "Vencidas" },
-                        { name: "Abiertas" },
-                      ]}
-                    />
-                  </VictoryChart>
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-
-              {card(
-                (() => {
-                  const W = isDesktop
-                    ? (CONTAINER_W - 16) / 2
-                    : CONTAINER_W - 32;
-                  const pieSize = Math.max(
-                    220,
-                    Math.min(360, Math.floor(W * 0.72))
-                  );
-                  const inner = Math.floor(pieSize * 0.46);
-                  const font = Math.max(
-                    11,
-                    Math.min(14, Math.floor(pieSize * 0.04))
-                  );
-
-                  const PALETTE: Record<string, string> = {
-                    Abiertas: "#2563EB",
-                    "En progreso": "#7C3AED",
-                    Vencidas: "#F59E0B",
-                    Completadas: "#16A34A",
-                    Canceladas: "#EF4444",
-                    _default: "#64748B",
-                  };
-
-                  const raw = (data?.statusPie ?? []).map((x) => ({
-                    x: String(x.label ?? ""),
-                    y: Number.isFinite(Number(x.value))
-                      ? Math.max(0, Number(x.value))
-                      : 0,
-                  }));
-                  const sum = raw.reduce((s, d) => s + d.y, 0);
-                  const pieData = raw.filter((d) => d.y > 0);
-                  const colorScale = pieData.map(
-                    (d) => PALETTE[d.x] ?? PALETTE._default
-                  );
-
-                  return (
-                    <>
-                      <Text
-                        style={{
-                          fontWeight: "800",
-                          fontSize: 16,
-                          marginBottom: 6,
-                          color: C.text,
-                        }}
-                      >
-                        Estado actual
-                      </Text>
-                      <View
-                        style={{
-                          backgroundColor: ui.card,
-                          borderRadius: 12,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          minHeight: pieSize + 12,
-                          paddingVertical: 6,
-                        }}
-                      >
-                        {!sum || !pieData.length ? (
-                          <Text style={{ color: C.sub }}>
-                            Sin datos para el periodo
-                          </Text>
-                        ) : (
-                          <VictoryPie
-                            data={pieData}
-                            height={pieSize}
-                            width={pieSize}
-                            innerRadius={inner}
-                            padAngle={1}
-                            cornerRadius={4}
-                            colorScale={colorScale}
-                            labels={({ datum }) =>
-                              `${datum.x} ${Math.round(
-                                (datum.y / sum) * 100
-                              )}%`
-                            }
-                            labelRadius={({ radius }) => radius - 18}
-                            style={{
-                              labels: {
-                                fontSize: font,
-                                fill: "#4B5563",
-                                fontWeight: 500,
-                                padding: 4,
-                              },
-                            }}
-                            animate={{ duration: 600 }}
-                          />
-                        )}
-                      </View>
-                    </>
-                  );
-                })(),
-                { flex: 1, minWidth: 320 }
-              )}
+            <View style={{ width: isMobile ? "100%" : 280 }}>
+              <Select testID="reports-board" label="Condominio" value={selected?.id ?? ""}
+                options={[{ value: "", label: "Todos los condominios" }, ...boards.map((b) => ({ value: b.id, label: b.name }))]}
+                onChange={(v) => setFilter({ boardId: v || undefined })} />
             </View>
-
-            {/* Atraso por colonia + Top colonias */}
-            <View
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                flexWrap: "wrap",
-                marginBottom: 12,
-              }}
-            >
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Atraso por colonia
-                  </Text>
-                  {overdueByColonyResolved.map((r) => (
-                    <MiniBar
-                      key={`${r.label}-${r.value}`}
-                      label={r.label}
-                      value={r.value}
-                    />
-                  ))}
-                  <Text
-                    style={{
-                      color: C.sub,
-                      fontSize: 12,
-                      marginTop: 10,
-                    }}
-                  >
-                    Nota: Las tareas vencidas omiten los tiempos de
-                    revisión.
-                  </Text>
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-
-              {card(
-                <>
-                  <Text
-                    style={{
-                      fontWeight: "800",
-                      fontSize: 16,
-                      marginBottom: 6,
-                      color: C.text,
-                    }}
-                  >
-                    Top colonias con más vencidas
-                  </Text>
-                  {topOverdueColoniesResolved.map((r) => (
-                    <RankRow
-                      key={`${r.label}-${r.value}`}
-                      label={r.label}
-                      value={r.value}
-                    />
-                  ))}
-                </>,
-                { flex: 1, minWidth: 320 }
-              )}
-            </View>
-
-            {loading && (
-              <View
-                style={{
-                  alignItems: "center",
-                  paddingVertical: 12,
-                }}
-              >
-                <ActivityIndicator color={ui.primary} />
-              </View>
-            )}
           </View>
+        </Card>
+
+        {attentionItems.length > 0 && (
+          <Card testID="reports-attention" padding="none">
+            <View style={{ paddingHorizontal: space[4], paddingTop: space[4], gap: 2 }}>
+              <Text accessibilityRole="header" aria-level={2} style={[type.h3, { color: color.text.primary }]}>Necesitan atención</Text>
+              <Text style={[type.caption, { color: color.text.muted }]}>{`Condominios con focos rojos en ${monthYear}.`}</Text>
+            </View>
+            <View>
+              {attentionItems.map((it, i) => (
+                <ListRow key={it.boardId} testID={`reports-attention-${it.boardId}`} leadingIcon="alert-circle-outline" leadingTone="error"
+                  title={it.name} subtitle={it.reasons.map((r) => r.text).join(" · ")} last={i === attentionItems.length - 1}
+                  onPress={() => setFilter({ tab: it.reasons[0].tab, boardId: it.boardId })} />
+              ))}
+            </View>
+          </Card>
+        )}
+
+        <View testID="reports-tabs">
+          <Tabs<ReportsTab> value={tab} onChange={(v) => setFilter({ tab: v })} items={[
+            { value: "collection", label: "Cobranza", testID: "reports-tab-collection" },
+            { value: "expenses", label: "Gastos", testID: "reports-tab-expenses" },
+            { value: "work", label: "Trabajo", testID: "reports-tab-work" },
+          ]} />
         </View>
-      </ScrollView>
-    </View>
-  );
-}
-
-/* ====================== Subcomponentes UI ====================== */
-function Kpi({
-  title,
-  value,
-  tag,
-  tone = "info",
-}: {
-  title: string;
-  value: number | string;
-  tag?: string;
-  tone?: "info" | "warn" | "ok";
-}) {
-  const chip =
-    tone === "ok"
-      ? { bg: C.ok, text: "#022C22" }
-      : tone === "warn"
-      ? { bg: C.warn, text: "#1F2937" }
-      : { bg: C.info, text: "#0B1120" };
-
-  return (
-    <View
-      style={{
-        flexGrow: 1,
-        minWidth: 200,
-        backgroundColor: C.card,
-        borderWidth: 1,
-        borderColor: C.border,
-        borderRadius: 14,
-        padding: 14,
-        ...(isWeb
-          ? {
-              boxShadow: "0 4px 14px rgba(21,19,31,0.06)",
-            }
-          : {
-              shadowColor: "#000",
-              shadowOpacity: 0.35,
-              shadowRadius: 12,
-              elevation: 4,
-            }),
-      }}
-    >
-      <Text
-        style={{
-          color: C.sub,
-          fontSize: 12,
-          marginBottom: 8,
-        }}
-      >
-        {title}
-      </Text>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-        }}
-      >
-        <Text
-          style={{
-            color: C.text,
-            fontSize: 28,
-            fontWeight: "800",
-          }}
-        >
-          {value}
-        </Text>
-        {tag ? (
-          <View
-            style={{
-              paddingHorizontal: 8,
-              paddingVertical: 4,
-              borderRadius: 999,
-              backgroundColor: chip.bg,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 11,
-                color: chip.text,
-                fontWeight: "700",
-              }}
-            >
-              {tag}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-    </View>
-  );
-}
-
-function Chip({ text }: { text: string }) {
-  return (
-    <View
-      style={{
-        backgroundColor: C.card,
-        borderWidth: 1,
-        borderColor: C.border,
-        borderRadius: 999,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-      }}
-    >
-      <Text
-        style={{
-          color: C.sub,
-          fontSize: 11,
-        }}
-      >
-        {text}
-      </Text>
-    </View>
-  );
-}
-
-function Pill({
-  label,
-  onPress,
-  tone = "primary",
-}: {
-  label: string;
-  onPress: () => void;
-  tone?: "primary" | "danger";
-}) {
-  const palette = {
-    primary: {
-      bg: "#5B4CE0",
-      bg2: "#4C3FCC",
-      fg: "#FFFFFF",
-    },
-    danger: {
-      bg: "rgba(220,38,38,0.10)",
-      bg2: "rgba(220,38,38,0.16)",
-      fg: "#B91C1C",
-    },
-  } as const;
-  const p = palette[tone];
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => ({
-        paddingHorizontal: 12,
-        paddingVertical: 9,
-        borderRadius: 999,
-        backgroundColor: pressed ? p.bg2 : p.bg,
-      })}
-    >
-      <Text
-        style={{
-          color: p.fg,
-          fontWeight: "700",
-          fontSize: 12,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function ProgressRow({
-  label,
-  value,
-}: {
-  label: string;
-  value: number;
-}) {
-  const pct = Math.max(0, Math.min(100, Math.round(value)));
-  return (
-    <View style={{ marginBottom: 12 }}>
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-        }}
-      >
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          style={{
-            color: C.text,
-            fontWeight: "600",
-            flex: 1,
-            minWidth: 0,
-            marginRight: 8,
-          }}
-          {...(isWeb ? ({ title: label } as any) : {})}
-        >
-          {label}
-        </Text>
-        <Text style={{ color: C.sub }}>{pct}%</Text>
-      </View>
-      <View
-        style={{
-          height: 8,
-          backgroundColor: "#020617",
-          borderRadius: 999,
-          overflow: "hidden",
-          marginTop: 6,
-        }}
-      >
-        <View
-          style={{
-            width: `${pct}%`,
-            height: "100%",
-            backgroundColor: C.warn,
-            borderRadius: 999,
-          }}
-        />
-      </View>
-    </View>
-  );
-}
-
-function RankRow({
-  label,
-  value,
-}: {
-  label: string;
-  value: number;
-}) {
-  const pct = Math.max(0, Math.min(100, Math.round(value)));
-  return (
-    <View style={{ marginBottom: 10 }}>
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-        }}
-      >
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          style={{
-            color: C.text,
-            fontWeight: "600",
-            flex: 1,
-            minWidth: 0,
-            marginRight: 8,
-          }}
-          {...(isWeb ? ({ title: label } as any) : {})}
-        >
-          {label}
-        </Text>
-        <Text style={{ color: C.sub }}>{pct}%</Text>
-      </View>
-      <View
-        style={{
-          height: 8,
-          backgroundColor: "#020617",
-          borderRadius: 999,
-          overflow: "hidden",
-          marginTop: 6,
-        }}
-      >
-        <View
-          style={{
-            width: `${pct}%`,
-            height: "100%",
-            backgroundColor: C.warn,
-            borderRadius: 999,
-          }}
-        />
-      </View>
-    </View>
-  );
-}
-
-function MiniBar({
-  label,
-  value,
-}: {
-  label: string;
-  value: number;
-}) {
-  const pct = Math.max(0, Math.min(100, Math.round(value)));
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        marginBottom: 10,
-      }}
-    >
-      <Text
-        numberOfLines={1}
-        ellipsizeMode="middle"
-        style={{
-          color: C.sub,
-          fontSize: 12,
-          width: 200,
-          minWidth: 0,
-        }}
-        {...(isWeb ? ({ title: label } as any) : {})}
-      >
-        {label}
-      </Text>
-      <View
-        style={{
-          flex: 1,
-          height: 8,
-          backgroundColor: "#020617",
-          borderRadius: 999,
-          overflow: "hidden",
-        }}
-      >
-        <View
-          style={{
-            width: `${pct}%`,
-            height: "100%",
-            backgroundColor: C.info,
-          }}
-        />
-      </View>
-      <Text
-        style={{
-          color: C.sub,
-          fontSize: 12,
-          width: 38,
-          textAlign: "right",
-        }}
-      >
-        {pct}%
-      </Text>
-    </View>
-  );
-}
-
-function Heatmap({
-  days,
-  hours,
-  matrix,
-}: {
-  days: number[];
-  hours: number[];
-  matrix: number[][];
-}) {
-  const flat = (matrix as any)?.flat?.() ?? [];
-  const max = flat.length ? Math.max(...flat) : 1;
-
-  return (
-    <View>
-      <View
-        style={{
-          flexDirection: "row",
-          marginBottom: 8,
-        }}
-      >
-        <Text
-          style={{ color: C.sub, fontSize: 12, width: 28 }}
-        />
-        {days.map((d) => (
-          <Text
-            key={d}
-            style={{
-              color: C.sub,
-              fontSize: 11,
-              width: 24,
-              textAlign: "center",
-            }}
-          >
-            {d}
-          </Text>
-        ))}
-      </View>
-      {hours.map((h, r) => (
-        <View
-          key={h}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            marginBottom: 4,
-          }}
-        >
-          <Text
-            style={{ color: C.sub, fontSize: 11, width: 28 }}
-          >
-            {h}
-          </Text>
-          {days.map((_, c) => {
-            const v = matrix?.[c]?.[r] ?? 0; // columnas = días, filas = horas
-            const alpha = 0.12 + (max ? v / max : 0) * 0.8;
-            return (
-              <View
-                key={`${r}-${c}`}
-                style={{
-                  width: 24,
-                  height: 18,
-                  marginRight: 4,
-                  borderRadius: 3,
-                  backgroundColor: `rgba(37,99,235,${alpha})`,
-                }}
-              />
-            );
-          })}
+        <View testID={`reports-panel-${tab}`}>
+          {tab === "collection" ? collectionTab() : tab === "expenses" ? expensesTab() : workTab()}
         </View>
-      ))}
-    </View>
+      </View>
+    );
+  }
+
+  return (
+    <Screen testID="reports">
+      <Head><title>Reportes · condomina</title></Head>
+      <PageHeader testID="reports-header" title="Reportes" subtitle={subtitle} actions={isMobile ? undefined : exportButton} />
+      {isMobile && <View style={{ marginTop: -space[3], marginBottom: space[4] }}>{exportButton}</View>}
+      {body}
+    </Screen>
   );
 }
 
-/* util simple */
-function zip(xs?: string[], ys?: number[]) {
-  if (!xs || !ys) return [];
-  return xs.map((x, i) => ({ x, y: ys[i] ?? 0 }));
+/** Badge del % de cobranza (texto + ícono + tono) o "Sin cuotas" neutral. */
+function rateBadge(billed: number, pct: number) {
+  if (billed <= 0) return <Badge size="sm" tone="neutral" label="Sin cuotas" />;
+  const t = collectionTone(pct);
+  return <Badge size="sm" tone={t.tone} icon={t.icon} label={`${formatPercent(pct)} · ${t.label}`} />;
+}
+
+/** Monto con "−" y tono error si es negativo. */
+function signedText(n: number) {
+  return (
+    <Text style={[type.amount, { color: n < 0 ? color.feedback.error.fg : color.text.primary, textAlign: "right" }]}>{signedMoney(n)}</Text>
+  );
 }

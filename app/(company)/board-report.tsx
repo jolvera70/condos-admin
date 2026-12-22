@@ -7,7 +7,7 @@ import { AssigneeText, DueBadge, TaskCard } from "@/components/tasks/TaskBits";
 import { apiAuth } from "@/lib/api";
 import { downloadAuthed } from "@/lib/download";
 import {
-  avgDays, closeDaysText, CUSTOM, doneSentence, lastMonths, periodError, periodLabel, reportFileName, todayIso,
+  avgDays, closeDaysText, CUSTOM, doneSentence, lastMonths, pdfErrorMessage, pendingOverdueCaption, periodError, periodLabel, reportFileName, todayIso,
   type WorkReportDto,
 } from "@/lib/workReport";
 import {
@@ -106,7 +106,7 @@ export default function BoardReportScreen() {
       toast.show("Reporte descargado", "success");
     } catch (e) {
       console.error("No se pudo descargar el PDF del reporte", e);
-      toast.show("No pudimos generar el PDF. Inténtalo de nuevo.", "error");
+      toast.show(pdfErrorMessage((e as { status?: number } | null)?.status), "error");
     } finally {
       setPdfBusy(false);
     }
@@ -165,7 +165,7 @@ export default function BoardReportScreen() {
       { id: "report-kpi-done", label: "Terminadas", value: String(s?.done ?? 0), tone: "success" as const, icon: "checkmark-circle" as const, caption: `en ${label}` },
       { id: "report-kpi-in-progress", label: "En curso", value: String(s?.inProgress ?? 0), tone: "warning" as const, icon: "play-circle-outline" as const, caption: undefined },
       { id: "report-kpi-pending", label: "Pendientes", value: String(s?.open ?? 0), tone: "info" as const, icon: "time-outline" as const,
-        caption: !s || s.overdue === 0 ? "Ninguna vencida" : s.overdue === 1 ? "1 vencida" : `${s.overdue} vencidas` },
+        caption: pendingOverdueCaption(r?.pending) },
       { id: "report-kpi-avg", label: "Tiempo promedio de cierre", value: avgDays(s?.avgCloseDays), tone: "neutral" as const, icon: "timer-outline" as const, caption: "De creada a terminada" },
     ];
     return (

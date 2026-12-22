@@ -1,5 +1,8 @@
 /** S8-03: reglas puras del reporte de trabajo (reloj 18 dic 2026 10:42 CDMX). Corre en 3 zonas horarias. */
-import { avgDays, closeDaysText, doneSentence, lastMonths, periodError, periodLabel, reportFileName, todayIso } from "../workReport";
+import {
+  avgDays, closeDaysText, doneSentence, lastMonths, pdfErrorMessage, pendingOverdueCaption, periodError, periodLabel,
+  reportFileName, todayIso,
+} from "../workReport";
 
 const NOW = new Date("2026-12-18T16:42:00Z");
 
@@ -34,5 +37,24 @@ describe("S8-03 periodo", () => {
     expect(avgDays(null)).toBe("—");
     expect(closeDaysText(4.4)).toBe("4 días");
     expect(doneSentence(1, 0)).toBe("Se terminó 1 tarea; 0 con fotos del antes y del después.");
+  });
+});
+
+// S9-02 (ARQ-58 / ARQ-54)
+
+describe("pendingOverdueCaption (KPI Pendientes = OPEN)", () => {
+  it("cuenta solo las vencidas sin iniciar, igual que el número del KPI", () => {
+    expect(pendingOverdueCaption([{ status: "IN_PROGRESS", overdue: true }, { status: "OPEN", overdue: false }])).toBe("Ninguna vencida");
+    expect(pendingOverdueCaption([{ status: "OPEN", overdue: true }, { status: "IN_PROGRESS", overdue: true }])).toBe("1 vencida");
+    expect(pendingOverdueCaption([{ status: "OPEN", overdue: true }, { status: "OPEN", overdue: true }])).toBe("2 vencidas");
+    expect(pendingOverdueCaption(null)).toBe("Ninguna vencida");
+  });
+});
+
+describe("pdfErrorMessage", () => {
+  it("429 explica que hay otros reportes generándose", () => {
+    expect(pdfErrorMessage(429)).toMatch(/otros reportes/);
+    expect(pdfErrorMessage(500)).toBe("No pudimos generar el PDF. Inténtalo de nuevo.");
+    expect(pdfErrorMessage(undefined)).toBe("No pudimos generar el PDF. Inténtalo de nuevo.");
   });
 });

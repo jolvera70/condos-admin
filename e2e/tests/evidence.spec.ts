@@ -178,6 +178,18 @@ test("S8-01 (4): mover a Después con PATCH, sin recargar, y la actividad lo dic
   await expect(page.getByTestId("timeline-evidence-moved")).toContainText("Luis Pérez movió una foto de Antes a Después");
 });
 
+test("S9-02 (ARQ-58): si falla Mover desde el visor, el visor vuelve a la fase anterior", async ({ page }) => {
+  const w = world({ t2: t2Evidence() });
+  w.api["PATCH /board/*/tasks/t2/attachments/e1"] = (route) => route.fulfill({ status: 500, json: { message: "x" } });
+  await open(page, "OPERATIVO", w.api, "t2");
+  await page.getByTestId("evidence-item-e1").click();
+  await expect(page.getByTestId("viewer-move")).toContainText("Mover a Después");
+  await page.getByTestId("viewer-move").click();
+  await expect(page.getByTestId("toast").last()).toContainText("No pudimos mover la evidencia.");
+  await expect(page.getByTestId("viewer-move")).toContainText("Mover a Después");
+  await expect(page.getByTestId("evidence-viewer")).toContainText("Antes ·");
+});
+
 test("S8-01 (5): reemplazar sube la nueva ANTES de retirar la anterior; cancelar no retira nada", async ({ page }) => {
   const w = world({ t2: t2Evidence() });
   const order: string[] = [];

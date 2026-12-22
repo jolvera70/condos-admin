@@ -2,41 +2,42 @@
 import { useApp } from "@/lib/store";
 import React, { useEffect, useState } from "react";
 import { Platform } from "react-native";
+import { createBlobCache } from "@/lib/blobCache";
+
+// S9-02 (ARQ-57): una descarga por URL y por sesión (caché en memoria), sin escribir URLs en la consola.
+const blobs = createBlobCache({
+  fetchBlob: async (url, token) => {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(url, { headers, credentials: "omit" });
+    if (!res.ok) throw new Error(`GET ${res.status}`);
+    // usa el content-type real; evita que el blob herede "text/html"
+    const ct = res.headers.get("content-type") || "application/octet-stream";
+    return new Blob([await res.arrayBuffer()], { type: ct });
+  },
+  create: (b) => URL.createObjectURL(b),
+  revoke: (u) => URL.revokeObjectURL(u),
+});
 
 export function useBlobUrlWithAuth(url?: string) {
-  const token = useApp.getState().token;
+  const token = useApp((s) => s.token);
   const [blobUrl, setBlobUrl] = useState<string>();
 
   useEffect(() => {
     if (Platform.OS !== "web" || !url) return;
-    let revoke: string | undefined;
-    (async () => {
-      try {
-const headers: Record<string, string> = {};
-const token = useApp.getState().token;
-if (token) headers.Authorization = `Bearer ${token}`;
-
-// solo si la URL realmente es de ngrok
-
-        const res = await fetch(url, { headers, credentials: "omit" });
-        console.log("[media] fetch", { url, status: res.status, ct: res.headers.get("content-type") });
-        if (!res.ok) throw new Error(`GET ${res.status}`);
-
-        // usa el content-type real; evita que el blob herede "text/html"
-        const ct = res.headers.get("content-type") || "application/octet-stream";
-        const buf = await res.arrayBuffer();
-        const blob = new Blob([buf], { type: ct });
-        console.log("[media] blob", { type: blob.type, size: blob.size });
-
-        const obj = URL.createObjectURL(blob);
-        setBlobUrl(obj);
-        revoke = obj;
-      } catch (e) {
-        console.error("useBlobUrlWithAuth error:", e);
-        setBlobUrl(undefined);
-      }
-    })();
-    return () => { if (revoke) URL.revokeObjectURL(revoke); };
+    let alive = true;
+    blobs.acquire(url, token ?? undefined).then(
+      (u) => { if (alive) setBlobUrl(u); },
+      (e: unknown) => {
+        // sin la URL: solo el estado HTTP o el tipo de error
+        console.error("useBlobUrlWithAuth error:", e instanceof Error ? e.message : "desconocido");
+        if (alive) setBlobUrl(undefined);
+      },
+    );
+    return () => {
+      alive = false;
+      blobs.release(url);
+    };
   }, [url, token]);
 
   return blobUrl;

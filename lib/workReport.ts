@@ -98,3 +98,19 @@ export function reportFileName(boardName: string, from: string, to: string): str
 export function doneSentence(done: number, withBoth: number): string {
   return `${done === 1 ? "Se terminó 1 tarea" : `Se terminaron ${done} tareas`}; ${withBoth} con fotos del antes y del después.`;
 }
+
+/**
+ * S9-02 (ARQ-58 / S8-REV-05): el KPI "Pendientes" cuenta las tareas sin iniciar (OPEN); su pie cuenta las vencidas
+ * de ESAS mismas (las en curso vencidas se ven en la lista "Pendientes al…" con su estado). Igual que el PDF.
+ */
+export function pendingOverdueCaption(pending: Array<{ status: string; overdue: boolean }> | null | undefined): string {
+  const k = (pending ?? []).filter((p) => p.overdue && p.status === "OPEN").length;
+  return k === 0 ? "Ninguna vencida" : k === 1 ? "1 vencida" : `${k} vencidas`;
+}
+
+/** S9-02 (ARQ-54): mensaje del Toast al fallar "Descargar PDF" según el estado HTTP. */
+export function pdfErrorMessage(status?: number): string {
+  if (status === 429) return "Ya se están generando otros reportes de tu empresa. Inténtalo de nuevo en un minuto.";
+  if (status === 403) return "No tienes acceso a este condominio.";
+  return "No pudimos generar el PDF. Inténtalo de nuevo.";
+}

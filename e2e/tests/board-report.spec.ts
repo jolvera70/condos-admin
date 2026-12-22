@@ -149,6 +149,36 @@ test("S8-03 (4): Descargar PDF va con Authorization y baja un blob; sin enlaces 
   expect(hrefs.filter((h) => /token|jwt|minio|X-Amz/i.test(h))).toEqual([]);
 });
 
+test("S9-02 (ARQ-54/57/58): 429 del PDF con mensaje claro; una sola petición por foto; Pendientes = sin iniciar", async ({ page }) => {
+  const fileHits: Record<string, number> = {};
+  const logs: string[] = [];
+  page.on("console", (m) => logs.push(m.text()));
+  const a = api((route) => route.fulfill({ json: report({
+    pending: [
+      { id: "t1", title: "Reparar fuga en la cisterna", status: "IN_PROGRESS", assigneeName: null, dueDate: "2026-12-12", overdue: true, daysOverdue: 6 },
+      { id: "t4", title: "Revisar bomba de la alberca", status: "OPEN", assigneeName: null, dueDate: null, overdue: false, daysOverdue: 0 },
+    ],
+  }) }), {
+    "GET /board/boards/*/work-report/pdf": (route) => route.fulfill({ status: 429, json: { code: "REPORT_BUSY", status: 429 } }),
+    "GET /files/orgs/*/boards/*/task-attachment/*": (route) => {
+      const k = new URL(route.request().url()).pathname;
+      fileHits[k] = (fileHits[k] ?? 0) + 1;
+      return file(route);
+    },
+  });
+  await open(page, a.map);
+  await expect(page.getByTestId("report-task-t3")).toBeVisible();
+  // ARQ-58: la en curso vencida no se cuenta en el pie del KPI de pendientes sin iniciar
+  await expect(page.getByTestId("report-kpi-pending")).toContainText("Ninguna vencida");
+  await page.getByTestId("report-pdf").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Ya se están generando otros reportes de tu empresa");
+  await expect(page.getByTestId("report-pdf")).toBeEnabled();
+  // ARQ-57: pulsar "Descargar PDF" re-renderiza la pantalla y no vuelve a pedir las fotos; nada de URLs en consola
+  expect(Object.keys(fileHits).length).toBeGreaterThan(0);
+  expect(Object.values(fileHits).every((n) => n === 1)).toBe(true);
+  expect(logs.filter((l) => /\/files\/|orgs\/[0-9a-f]{24}/.test(l))).toEqual([]);
+});
+
 test("S8-03 (5): D-6 error con Reintentar, 403 sin Reintentar y vacío", async ({ page }) => {
   let fail = true;
   const a = api((route) => (fail ? route.fulfill({ status: 500, json: {} }) : route.fulfill({ json: report() })));
@@ -182,24 +212,26 @@ test("S8-03 (5): más de 60 tareas muestra el aviso del PDF y 'Ver más' de 20 e
   await expect(page.locator("[data-testid^='report-task-']")).toHaveCount(40);
 });
 
-test("S8-03 (6): Reportes descarga el CSV real y abre el reporte del condominio elegido (ARQ-25)", async ({ page }) => {
+test("S8-03 (6): Reportes descarga el CSV real y abre el reporte del condominio elegido (ARQ-25; S9-05: desde la fila de Trabajo)", async ({ page }) => {
   const a = api((route) => route.fulfill({ json: report() }), {
-    "GET /board/reports": { body: {} },
+    "GET /board/reports": { body: { open: 2, inProgress: 1, overdue: 1, doneInPeriod: 1, avgCloseDays: 6.1,
+      perDayDone: [{ date: "2026-12-14", done: 1 }],
+      byBoard: [{ boardId: d.BOARD, open: 2, inProgress: 1, overdue: 1, doneInPeriod: 1 }, { boardId: d.BOARD2, open: 0, inProgress: 0, overdue: 0, doneInPeriod: 0 }] } },
     "GET /board/reports/export/csv": (route) => route.fulfill({ status: 200, contentType: "text/csv", body: "a,b\n1,2\n" }),
     "/billing/stats/collection-by-board": { body: [] },
+    "/billing/stats/expenses-by-board": { body: [] },
   });
-  const res = await open(page, a.map, "/reports");
-  await expect(page.getByTestId("reports-work-report")).toBeVisible();
+  const res = await open(page, a.map, "/reports?tab=work");
+  await expect(page.getByTestId(`reports-work-report-${d.BOARD2}`)).toBeVisible();
   await expect(page.getByText("Actividad reciente ▾")).toHaveCount(0);
   await expect(page.getByText("Mapa de calor por día y hora")).toHaveCount(0);
   await expect(page.getByText("Atraso por antigüedad")).toHaveCount(0);
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("reports-csv").click()]);
-  expect(download.suggestedFilename()).toMatch(/^reporte-condominios-.*\.csv$/);
+  expect(download.suggestedFilename()).toBe("trabajo-2026-12.csv");
   expect(res.log.filter((r) => r.path === "/board/reports/export")).toEqual([]);
   expect(res.log.filter((r) => r.path === "/board/reports/export/csv")).toHaveLength(1);
 
-  await page.getByTestId("reports-work-report-board").selectOption(d.BOARD2);
-  await page.getByTestId("reports-work-report-open").click();
+  await page.getByTestId(`reports-work-report-${d.BOARD2}`).click();
   await expect(page.getByTestId("board-report")).toBeVisible();
   expect(page.url()).toContain(`boardId=${d.BOARD2}`);
 });
