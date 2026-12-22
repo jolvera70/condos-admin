@@ -157,8 +157,8 @@ export const adminQs = (boardId = T, boardName = "Torres del Sol") =>
  */
 export async function gotoOperator(page: import("@playwright/test").Page, path: string, nav?: RegExp) {
   if (!nav) { await page.goto(path); return; }
-  await page.goto("/unidades");
-  await page.getByTestId("op-units").waitFor();
+  await page.goto("/pagos");
+  await page.getByTestId("op-payments").waitFor();
   const menu = page.getByTestId("topbar-menu");
   if (await menu.isVisible()) await menu.click();
   await page.getByRole("link", { name: nav }).first().click();

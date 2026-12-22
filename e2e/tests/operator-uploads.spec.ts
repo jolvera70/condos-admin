@@ -37,8 +37,8 @@ for (const s of [
   { name: "Egresos", path: "/egresos", nav: null as string | null, create: "expense-create" as string | null, button: "expense-receipt-pick",
     generic: "No pudimos subir el archivo", badType: "Ese tipo de archivo no se acepta. Usa JPG, PNG, WEBP o PDF." },
   // "/comunicados" también existe en el grupo del condómino: se entra por la navegación del operativo.
-  { name: "Comunicados", path: "/egresos", nav: "Comunicados", create: null, button: "announcement-attachment-pick",
-    generic: "Error subiendo archivo", badType: "Error subiendo archivo: Tipo de archivo no permitido" },
+  { name: "Comunicados", path: "/egresos", nav: "Comunicados", create: "announcement-create" as string | null, button: "announcement-attachment-pick",
+    generic: "No pudimos subir el archivo", badType: "Ese tipo de archivo no se acepta. Usa JPG, PNG, WEBP o PDF." },
 ]) {
   test(`${s.name}: 403 al subir → Toast con el motivo, sin el error genérico`, async ({ page }) => {
     await login(page, "OPERATIVO");

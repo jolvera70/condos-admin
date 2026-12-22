@@ -68,3 +68,8 @@ components/boards/ScopedScreen.tsx
 lib/expenses.ts
 app/(operator)/egresos.tsx
 app/(company)/board-expenses.tsx
+components/announcements/AnnouncementsView.tsx
+components/announcements/AnnouncementCard.tsx
+components/announcements/AnnouncementFormDialog.tsx
+app/(operator)/comunicados.tsx
+app/(company)/board-announcements.tsx
