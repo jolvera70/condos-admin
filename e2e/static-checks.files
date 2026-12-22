@@ -42,3 +42,9 @@ components/boards/CollectionBar.tsx
 components/boards/BoardFormDialog.tsx
 lib/boards.ts
 lib/useSource.ts
+# UI-USUARIOS: Usuarios (personal y condóminos)
+app/(company)/users.tsx
+lib/people.ts
+components/people/InviteDialog.tsx
+components/people/EditPersonDialog.tsx
+components/people/RoleDialog.tsx
