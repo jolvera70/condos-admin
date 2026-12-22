@@ -46,7 +46,7 @@ export function BoardFormDialog({ visible, board, boards, orgId, canAssignSuperv
     setSupervisorsFailed(false);
     (async () => {
       try {
-        const raw: any = await apiAuth(`/user/users?orgId=${encodeURIComponent(orgId)}&role=SUPERVISOR`, "GET");
+        const raw: any = await apiAuth(`/user/users?orgId=${encodeURIComponent(orgId)}&role=SUPERVISOR&status=ACTIVE`, "GET");
         const list: any[] = Array.isArray(raw) ? raw : raw?.content ?? [];
         if (alive) setSupervisors(list.filter((u) => u?.id).map((u) => ({ id: String(u.id), label: String(u.fullName ?? "").trim() || String(u.email ?? "") })));
       } catch (e: any) {
