@@ -14,6 +14,8 @@ import {
 import { apiAuth, BASE } from "../../lib/api";
 import { pickAndUploadFile } from "../../lib/attachments";
 import { useApp } from "../../lib/store";
+import { isUploadForbidden, OPERATOR_UPLOAD_FORBIDDEN } from "../../lib/files";
+import { useToast } from "../../theme";
 
 const ui = {
   bg: "#FBF1E1",
@@ -57,6 +59,7 @@ function fmtDate(s?: string) {
 
 export default function PagosOperador() {
   const { me, token } = useApp();
+  const toast = useToast();
   const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
 
   const [boards, setBoards] = useState<Board[]>([]);
@@ -252,6 +255,11 @@ export default function PagosOperador() {
       setReceiptFileName(uploaded.fileName);
       setMsg("Comprobante adjuntado ✅");
     } catch (e: any) {
+      if (isUploadForbidden(e)) {
+        // S9-REV-03: en vez del error genérico, el motivo real (regla S9-06 del servidor).
+        toast.show(OPERATOR_UPLOAD_FORBIDDEN, "error");
+        return;
+      }
       setMsg("Error subiendo comprobante: " + (e.message ?? String(e)));
     } finally {
       setUploadingReceipt(false);
@@ -428,6 +436,7 @@ export default function PagosOperador() {
               <Field label="Comprobante (opcional)">
                 <Pressable
                   onPress={pickAndUploadReceipt}
+                  testID="payment-receipt-pick"
                   disabled={uploadingReceipt}
                   style={{
                     flexDirection: "row",

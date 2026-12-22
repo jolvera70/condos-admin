@@ -5,10 +5,20 @@ export const BOM = "\uFEFF";
 
 export type CsvCell = string | number | null | undefined;
 
-/** Escapa una celda según RFC 4180: entre comillas si trae coma, comillas o salto de línea. */
+/** Texto que ya es un número (montos de csvMoney, porcentajes): se escribe tal cual para que la hoja lo lea como número. */
+const NUMERIC = /^-?\d+(\.\d+)?$/;
+/** S9-REV-01: caracteres con los que Excel/Sheets interpretan una celda como fórmula. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * Escapa una celda según RFC 4180: entre comillas si trae coma, comillas o salto de línea.
+ * S9-REV-01 (inyección CSV): una celda de TEXTO que empiece con `=`, `+`, `-`, `@`, tab o CR se antepone con `'`
+ * para que la hoja de cálculo no la ejecute como fórmula; números y montos no se tocan.
+ */
 export function csvCell(v: CsvCell): string {
   if (v == null) return "";
-  const s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : String(v);
+  let s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : String(v);
+  if (typeof v === "string" && !NUMERIC.test(s) && FORMULA_START.test(s)) s = "'" + s;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

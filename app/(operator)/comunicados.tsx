@@ -12,6 +12,8 @@ import {
 import { apiAuth } from "../../lib/api";
 import { openUploadedFile, pickAndUploadFile } from "../../lib/attachments";
 import { useApp } from "../../lib/store";
+import { isUploadForbidden, OPERATOR_UPLOAD_FORBIDDEN } from "../../lib/files";
+import { useToast } from "../../theme";
 
 const ui = {
   bg: "#FBF1E1",
@@ -48,6 +50,7 @@ function fmtDate(s?: string) {
 
 export default function ComunicadosOperador() {
   const { me, token } = useApp();
+  const toast = useToast();
   const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
 
   const [boards, setBoards] = useState<Board[]>([]);
@@ -121,6 +124,11 @@ export default function ComunicadosOperador() {
       setAttachmentFileId(uploaded.fileId);
       setAttachmentFileName(uploaded.fileName);
     } catch (e: any) {
+      if (isUploadForbidden(e)) {
+        // S9-REV-03: en vez del error genérico, el motivo real (regla S9-06 del servidor).
+        toast.show(OPERATOR_UPLOAD_FORBIDDEN, "error");
+        return;
+      }
       setMsg("Error subiendo archivo: " + (e.message ?? String(e)));
     } finally {
       setUploadingAttachment(false);
@@ -256,6 +264,7 @@ export default function ComunicadosOperador() {
           <Field label="Archivo adjunto (opcional)">
             <Pressable
               onPress={pickAttachment}
+              testID="announcement-attachment-pick"
               disabled={uploadingAttachment}
               style={{
                 flexDirection: "row",
