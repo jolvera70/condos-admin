@@ -1,525 +1,241 @@
-// app/(operator)/incidencias.tsx
-import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
+// app/(operator)/incidencias.tsx — UI-PERSONAL OP-2 (ui-op-cond.md): levantar reportes y repartir lo que nadie atiende.
+// Ejecutar las tareas es trabajo de "Mis tareas" ((ops)/tasks). Pestañas "Sin asignar" (del condominio elegido) y
+// "Reportadas por mí" (toda la org), cada una con su fuente y su error (D-6, antes `catch {}` silenciosos). Estados de
+// tarea de §D7.2 con TaskStatusBadge; nombres de personas, nunca ids.
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { useEffect, useMemo, useState } from "react";
+import { Text, useWindowDimensions, View } from "react-native";
 import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+  Badge, Banner, Button, Card, DataTable, Dialog, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, Select, Tabs,
+  TaskStatusBadge, TextField, color, formatDate, layout, space, timeAgo, type, useToast,
+} from "@/theme";
+import { ScopedScreen } from "../../components/boards/ScopedScreen";
+import type { BoardScope } from "../../components/boards/useBoardScope";
+import { createTask, listBoardTasks, updateTask, type TaskDto } from "../../components/tasks/api";
+import { TaskCard } from "../../components/tasks/TaskBits";
+import { useTaskPeople } from "../../components/tasks/usePeople";
 import { apiAuth } from "../../lib/api";
+import { normalize } from "../../lib/boards";
 import { useApp } from "../../lib/store";
+import { useSource } from "../../lib/useSource";
 
-const ui = {
-  bg: "#FBF1E1",
-  surface: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  danger: "#DC2626",
-  success: "#16A34A",
-};
+type Tab = "unassigned" | "mine";
+const OPEN = new Set(["OPEN", "IN_PROGRESS"]);
 
-type Board = { id: string; name: string };
-type UserOpt = { id: string; label: string };
-type Task = {
-  id: string;
-  boardId: string;
-  title: string;
-  description?: string;
-  assigneeId?: string;
-  reportedBy?: string;
-  status: string;
-  createdAt?: string;
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  OPEN: "Abierta",
-  IN_PROGRESS: "En progreso",
-  DONE: "Resuelta",
-  CANCELED: "Cancelada",
-  ARCHIVED: "Archivada",
-};
-
-function fmtDate(s?: string) {
-  if (!s) return "—";
-  try {
-    return new Date(s).toLocaleString("es-MX");
-  } catch {
-    return s;
-  }
+export default function OperatorIncidents() {
+  return (
+    <ScopedScreen role="operativo" testID="op-incidents" title="Incidencias">
+      {(s) => <Incidents key={s.boardId} scope={s} />}
+    </ScopedScreen>
+  );
 }
 
-export default function IncidenciasOperador() {
-  const router = useRouter();
+function Incidents({ scope }: { scope: BoardScope }) {
+  const { orgId, boardId, boardName } = scope;
   const { me } = useApp();
-  const myId = (me as any)?.id ?? (me as any)?.sub;
-  const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
+  const myId = String(me?.id ?? "");
+  const toast = useToast();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const tab: Tab = params.tab === "mine" ? "mine" : "unassigned";
+  const { people, staff } = useTaskPeople(orgId);
+  const { width } = useWindowDimensions();
+  const mobile = width < layout.breakpointMobile;
+  const personName = (id?: string | null) => (!id ? "—" : id === myId ? "Tú" : people.find((p) => p.id === id)?.name ?? "Usuario sin nombre");
+  const boardNameOf = (id?: string | null) => scope.ob?.boards.find((b) => b.id === id)?.name ?? "Condominio";
 
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [boardId, setBoardId] = useState("");
-  const [users, setUsers] = useState<UserOpt[]>([]);
-  const [assigneeId, setAssigneeId] = useState("");
+  const unassignedSrc = useSource<TaskDto[]>(boardId ? `board-tasks:${boardId}` : null, () => listBoardTasks(boardId), "board tasks");
+  const mineSrc = useSource<TaskDto[]>(orgId ? `mine:${orgId}` : null, async () => {
+    const raw: any = await apiAuth(`/board/tasks?orgId=${encodeURIComponent(orgId)}&reportedBy=me&size=50&sortBy=createdAt&dir=DESC`, "GET");
+    return Array.isArray(raw) ? raw : raw?.content ?? [];
+  }, "tasks reported by me");
 
+  const [assignedLocal, setAssignedLocal] = useState<Set<string>>(new Set());
+  useEffect(() => setAssignedLocal(new Set()), [unassignedSrc.data]);
+  const unassigned = useMemo(() => (unassignedSrc.data ?? [])
+    .filter((t) => !t.assigneeId && OPEN.has(String(t.status)) && !assignedLocal.has(t.id))
+    .sort((a, b) => Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? "")), [unassignedSrc.data, assignedLocal]);
+  const mine = mineSrc.data ?? [];
+
+  const [query, setQuery] = useState("");
+  const [term, setTerm] = useState("");
+  useEffect(() => { const t = setTimeout(() => setTerm(normalize(query)), 200); return () => clearTimeout(t); }, [query]);
+  const match = (t: TaskDto) => !term || normalize(`${t.title} ${t.description ?? ""}`).includes(term);
+
+  const [creating, setCreating] = useState(false);
+  const [assigning, setAssigning] = useState<TaskDto | null>(null);
+
+  const staffOptions = useMemo(() => [
+    ...(myId ? [{ value: myId, label: "Yo" }] : []),
+    ...staff.filter((p) => p.id !== myId).map((p) => ({ value: p.id, label: p.name })),
+  ], [staff, myId]);
+
+  const unassignedBody = () => {
+    if (unassignedSrc.error && !unassignedSrc.data) return <ErrorState testID="op-incidents-error" message="No pudimos cargar las incidencias." onRetry={unassignedSrc.reload} />;
+    if (!unassignedSrc.data) return <LoadingState rows={4} />;
+    if (!unassigned.length) return <EmptyState testID="op-incidents-empty" icon="checkmark-done-outline" title={`Todo está asignado en ${boardName}`} />;
+    const rows = unassigned.filter(match);
+    if (!rows.length) return <EmptyState compact icon="search-outline" title={`Nada coincide con “${query.trim()}”.`} action={{ label: "Limpiar búsqueda", onPress: () => setQuery("") }} />;
+    if (mobile) {
+      return (
+        <View testID="op-incidents-table" style={{ gap: space[3], padding: space[3] }}>
+          {rows.map((t) => <TaskCard key={t.id} testID={`op-incident-card-${t.id}`} task={t} assigneeName="" onPress={() => setAssigning(t)} />)}
+        </View>
+      );
+    }
+    return (
+      <DataTable testID="op-incidents-table" accessibilityLabel="Incidencias sin asignar" rows={rows} rowKey={(t) => t.id}
+        columns={[
+          { key: "title", header: "Incidencia", flex: 2.4, render: (t) => (
+            <View style={{ minWidth: 0, gap: 2 }}>
+              <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{t.title}</Text>
+              {t.description ? <Text numberOfLines={1} style={[type.caption, { color: color.text.muted }]}>{t.description}</Text> : null}
+            </View>
+          ) },
+          { key: "by", header: "Reportada por", flex: 1.3, render: (t) => <Text numberOfLines={1} style={[type.body, { color: color.text.secondary }]}>{personName(t.reportedBy)}</Text> },
+          { key: "ago", header: "Hace", flex: 1, render: (t) => <Text style={[type.body, { color: color.text.secondary }]}>{timeAgo(t.createdAt)}</Text> },
+          { key: "status", header: "Estado", flex: 1, render: (t) => <TaskStatusBadge status={t.status} size="sm" /> },
+          { key: "action", header: "Acción", flex: 1.1, align: "right", render: (t) => (
+            <Button testID={`op-incident-assign-${t.id}`} label="Asignar" icon="person-add-outline" variant="secondary"
+              accessibilityLabel={`Asignar ${t.title}`} onPress={() => setAssigning(t)} />
+          ) },
+        ]}
+        mobileRow={(t) => ({ title: t.title, subtitle: `${personName(t.reportedBy)} · ${timeAgo(t.createdAt)}`, trailing: <TaskStatusBadge status={t.status} size="sm" />, onPress: () => setAssigning(t) })} />
+    );
+  };
+
+  const mineBody = () => {
+    if (mineSrc.error && !mineSrc.data) return <ErrorState testID="op-incidents-mine-error" message="No pudimos cargar las incidencias." onRetry={mineSrc.reload} />;
+    if (!mineSrc.data) return <LoadingState rows={4} />;
+    if (!mine.length) {
+      return <EmptyState testID="op-incidents-mine-empty" icon="construct-outline" title="Aún no reportas incidencias"
+        action={{ label: "Reportar incidencia", onPress: () => setCreating(true) }} />;
+    }
+    const rows = mine.filter(match);
+    if (!rows.length) return <EmptyState compact icon="search-outline" title={`Nada coincide con “${query.trim()}”.`} action={{ label: "Limpiar búsqueda", onPress: () => setQuery("") }} />;
+    const openMine = (t: TaskDto) => router.push({ pathname: "/(ops)/tasks", params: { taskId: t.id } } as any);
+    return (
+      <DataTable testID="op-incidents-mine-table" accessibilityLabel="Incidencias reportadas por mí" rows={rows} rowKey={(t) => t.id}
+        columns={[
+          { key: "title", header: "Incidencia", flex: 2.2, render: (t) => (
+            <View style={{ minWidth: 0, gap: 2 }}>
+              <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{t.title}</Text>
+              {t.assigneeId === myId ? (
+                <Button testID={`op-incident-open-${t.id}`} label="Abrir en Mis tareas" variant="ghost" icon="open-outline" onPress={() => openMine(t)} />
+              ) : null}
+            </View>
+          ) },
+          { key: "board", header: "Condominio", flex: 1.3, render: (t) => <Text numberOfLines={1} style={[type.body, { color: color.text.secondary }]}>{boardNameOf(t.boardId)}</Text> },
+          { key: "who", header: "Responsable", flex: 1.3, render: (t) => t.assigneeId
+            ? <Text numberOfLines={1} style={[type.body, { color: color.text.secondary }]}>{personName(t.assigneeId)}</Text>
+            : <Badge size="sm" tone="warning" icon="alert-circle-outline" label="Sin asignar" /> },
+          { key: "status", header: "Estado", flex: 1, render: (t) => <TaskStatusBadge status={t.status} size="sm" /> },
+          { key: "date", header: "Fecha", flex: 1, render: (t) => <Text style={[type.body, { color: color.text.secondary }]}>{formatDate(t.createdAt)}</Text> },
+        ]}
+        mobileRow={(t) => ({
+          title: t.title,
+          subtitle: `${boardNameOf(t.boardId)} · ${t.assigneeId ? personName(t.assigneeId) : "Sin asignar"} · ${formatDate(t.createdAt)}`,
+          trailing: <TaskStatusBadge status={t.status} size="sm" />,
+          onPress: t.assigneeId === myId ? () => openMine(t) : undefined,
+        })} />
+    );
+  };
+
+  return (
+    <>
+      <PageHeader title="Incidencias" subtitle="Reporta problemas y asigna lo que nadie está atendiendo."
+        actions={<>{scope.actionsLeft}<Button testID="op-incident-create" label="Reportar incidencia" icon="add" onPress={() => setCreating(true)} /></>} />
+      <View style={{ gap: space[4] }}>
+        <Tabs<Tab> value={tab} onChange={(v) => router.setParams({ tab: v } as any)} items={[
+          { value: "unassigned", label: "Sin asignar", count: unassignedSrc.data ? unassigned.length : undefined, testID: "op-incidents-tab-unassigned" },
+          { value: "mine", label: "Reportadas por mí", count: mineSrc.data ? mine.length : undefined, testID: "op-incidents-tab-mine" },
+        ]} />
+        <FilterBar search={{ value: query, onChange: setQuery, label: "Buscar incidencia", placeholder: "Buscar por título o descripción", testID: "op-incidents-search" }} />
+        <Card padding="none">{tab === "unassigned" ? unassignedBody() : mineBody()}</Card>
+      </View>
+      <ReportDialog visible={creating} boardId={boardId} boardName={boardName} options={staffOptions} onClose={() => setCreating(false)}
+        onDone={() => { setCreating(false); toast.show("Incidencia reportada"); unassignedSrc.reload(); mineSrc.reload(); }} />
+      <AssignDialog task={assigning} options={staffOptions} onClose={() => setAssigning(null)}
+        onDone={(t, name) => { setAssigning(null); setAssignedLocal((s) => new Set(s).add(t.id)); toast.show(`Asignada a ${name}`); mineSrc.reload(); }} />
+    </>
+  );
+}
+
+const errorText = (e: any) => (e?.status === 403 ? "No tienes permiso para hacer este cambio."
+  : e?.status === 400 ? "Revisa los datos de la incidencia: el servidor no los aceptó." : "No pudimos guardar. Inténtalo de nuevo.");
+
+function ReportDialog({ visible, boardId, boardName, options, onClose, onDone }: {
+  visible: boolean; boardId: string; boardName: string; options: { value: string; label: string }[]; onClose: () => void; onDone: () => void;
+}) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [msg, setMsg] = useState("");
-
-  const [recent, setRecent] = useState<Task[]>([]);
-  const [loadingRecent, setLoadingRecent] = useState(false);
-
-  const [boardTasks, setBoardTasks] = useState<Task[]>([]);
-  const [loadingBoardTasks, setLoadingBoardTasks] = useState(false);
-  const [reassigningTaskId, setReassigningTaskId] = useState<string | null>(null);
-  const [savingAssignee, setSavingAssignee] = useState(false);
-
-  useEffect(() => {
-    if (!orgId) return;
-    (async () => {
-      try {
-        const rawBoards = await apiAuth(`/board/boards?page=0&size=1000&orgId=${encodeURIComponent(orgId)}`, "GET");
-        const boardList = (Array.isArray(rawBoards) ? rawBoards : rawBoards?.content ?? []).map((b: any) => ({
-          id: String(b.id),
-          name: String(b.name ?? b.id),
-        }));
-        setBoards(boardList);
-        if (boardList.length) setBoardId(boardList[0].id);
-      } catch (e: any) {
-        setMsg(e.message ?? String(e));
-      }
-
-      try {
-        const rawUsers = await apiAuth(`/user/users?orgId=${encodeURIComponent(orgId)}&status=ACTIVE&role=ADMINISTRADOR,SUPERVISOR,OPERATIVO`, "GET");
-        const userList: UserOpt[] = (Array.isArray(rawUsers) ? rawUsers : []).map((u: any) => ({
-          id: String(u.id),
-          label: String(u.fullName?.trim() || u.email),
-        }));
-        setUsers(userList);
-        setAssigneeId(myId ? String(myId) : userList[0]?.id ?? "");
-      } catch {
-        // si falla, se queda sin asignar
-      }
-    })();
-  }, [orgId, myId]);
-
-  const loadRecent = useCallback(async () => {
-    if (!orgId) return;
-    setLoadingRecent(true);
+  const [assignee, setAssignee] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { if (visible) { setTitle(""); setDescription(""); setAssignee(""); setAttempted(false); setTouched(false); setSaving(false); setError(null); } }, [visible]);
+  const t = title.trim();
+  const problem = t.length < 3 ? "Escribe el título (al menos 3 caracteres)." : t.length > 120 ? "Usa 120 caracteres o menos." : null;
+  const descProblem = description.length > 1000 ? "Usa 1000 caracteres o menos." : null;
+  const submit = async () => {
+    setAttempted(true);
+    if (problem || descProblem || saving) return;
+    setSaving(true); setError(null);
     try {
-      const raw = await apiAuth(
-        `/board/tasks?orgId=${encodeURIComponent(orgId)}&reportedBy=me&size=20&sortBy=createdAt&dir=DESC`,
-        "GET"
-      );
-      const list = (Array.isArray(raw) ? raw : raw?.content ?? []).map((t: any) => ({
-        id: String(t.id),
-        boardId: String(t.boardId),
-        title: String(t.title ?? ""),
-        description: t.description,
-        assigneeId: t.assigneeId,
-        status: t.status,
-        createdAt: t.createdAt,
-      }));
-      setRecent(list);
-    } catch {
-      setRecent([]);
-    } finally {
-      setLoadingRecent(false);
-    }
-  }, [orgId]);
-
-  useEffect(() => {
-    loadRecent();
-  }, [loadRecent]);
-
-  const loadBoardTasks = useCallback(async () => {
-    if (!boardId) return;
-    setLoadingBoardTasks(true);
-    try {
-      const raw = await apiAuth(`/board/boards/${boardId}/tasks?page=0&size=1000`, "GET");
-      const list = (Array.isArray(raw) ? raw : raw?.content ?? []).map((t: any) => ({
-        id: String(t.id),
-        boardId: String(t.boardId),
-        title: String(t.title ?? ""),
-        description: t.description,
-        assigneeId: t.assigneeId ? String(t.assigneeId) : undefined,
-        reportedBy: t.reportedBy ? String(t.reportedBy) : undefined,
-        status: t.status,
-        createdAt: t.createdAt,
-      }));
-      setBoardTasks(list);
-    } catch {
-      setBoardTasks([]);
-    } finally {
-      setLoadingBoardTasks(false);
-    }
-  }, [boardId]);
-
-  useEffect(() => {
-    loadBoardTasks();
-  }, [loadBoardTasks]);
-
-  const unassignedInBoard = boardTasks.filter(
-    (t) => !t.assigneeId && t.status !== "DONE" && t.status !== "CANCELED" && t.status !== "ARCHIVED"
-  );
-
-  const userLabel = (id?: string) => {
-    if (!id) return "—";
-    const u = users.find((u) => u.id === id);
-    return u ? u.label : id;
-  };
-
-  const reassign = async (t: Task, newAssigneeId: string) => {
-    setSavingAssignee(true);
-    setMsg("");
-    try {
-      await apiAuth(`/board/tasks/${t.id}`, "PUT", {
-        title: t.title,
-        description: t.description,
-        assigneeId: newAssigneeId,
-      });
-      setReassigningTaskId(null);
-      await loadBoardTasks();
+      await createTask(boardId, { title: t, description: description.trim() || undefined, assigneeId: assignee || undefined });
+      onDone();
     } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    } finally {
-      setSavingAssignee(false);
-    }
+      console.warn("[OperatorIncidents] falló reportar", e?.status ?? "");
+      setError(errorText(e));
+    } finally { setSaving(false); }
   };
-
-  const crear = async () => {
-    setMsg("");
-    if (!boardId) {
-      setMsg("Selecciona una colonia");
-      return;
-    }
-    if (!title.trim()) {
-      setMsg("Escribe un título para la incidencia");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await apiAuth(`/board/boards/${boardId}/tasks`, "POST", {
-        title: title.trim(),
-        description: description.trim() || undefined,
-        assigneeId: assigneeId || undefined,
-      });
-      setTitle("");
-      setDescription("");
-      setMsg("Incidencia registrada ✅");
-      await loadRecent();
-      await loadBoardTasks();
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: ui.bg }}
-      contentContainerStyle={{
-        padding: 20,
-        gap: 16,
-        ...(Platform.OS === "web" ? { alignItems: "center" } : {}),
-      }}
-    >
-      <View style={{ width: "100%", maxWidth: 720, gap: 16 }}>
-        <View
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <View>
-            <Text style={{ fontSize: 18, fontWeight: "800", color: ui.text }}>Incidencias</Text>
-            <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-              Registra una incidencia y asígnala a quien va a atenderla.
-            </Text>
-          </View>
-          <Pressable onPress={() => router.push("/(ops)/tasks" as any)}>
-            <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>
-              Ver tablero completo →
-            </Text>
-          </Pressable>
-        </View>
-
-        {!!msg && (
-          <Card tone={msg.includes("✅") ? "default" : "danger"}>
-            <Text style={{ color: msg.includes("✅") ? ui.success : ui.danger, fontSize: 12 }}>{msg}</Text>
-          </Card>
-        )}
-
-        <Card>
-          <Text style={{ fontWeight: "800", color: ui.text, fontSize: 15, marginBottom: 4 }}>
-            Nueva incidencia
-          </Text>
-
-          <Field label="Colonia">
-            <Select value={boardId} onChange={setBoardId} options={boards.map((b) => ({ label: b.name, value: b.id }))} />
-          </Field>
-
-          <Field label="Título">
-            <TextInput
-              placeholder="Ej. Fuga de agua en jardín común"
-              placeholderTextColor={ui.textMuted}
-              value={title}
-              onChangeText={setTitle}
-              style={inputStyle}
-            />
-          </Field>
-
-          <Field label="Descripción (opcional)">
-            <TextInput
-              placeholder="Detalles adicionales…"
-              placeholderTextColor={ui.textMuted}
-              value={description}
-              onChangeText={setDescription}
-              multiline
-              numberOfLines={3}
-              style={[inputStyle, { minHeight: 70, textAlignVertical: "top" }]}
-            />
-          </Field>
-
-          <Field label="Asignar a">
-            <Select
-              value={assigneeId}
-              onChange={setAssigneeId}
-              options={users.map((u) => ({
-                label: myId && u.id === String(myId) ? `${u.label} (yo)` : u.label,
-                value: u.id,
-              }))}
-              placeholder="Sin asignar"
-            />
-          </Field>
-
-          <Pressable
-            onPress={crear}
-            disabled={submitting}
-            style={{
-              backgroundColor: submitting ? ui.borderSoft : ui.primary,
-              paddingVertical: 12,
-              borderRadius: 10,
-              alignItems: "center",
-              marginTop: 4,
-            }}
-          >
-            <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>
-              {submitting ? "Registrando…" : "Registrar incidencia"}
-            </Text>
-          </Pressable>
-        </Card>
-
-        <Card>
-          <Text style={{ fontWeight: "800", color: ui.text, fontSize: 14, marginBottom: 4 }}>
-            Sin asignar en esta colonia
-          </Text>
-          <Text style={{ color: ui.textMuted, fontSize: 12, marginBottom: 4 }}>
-            Incluye lo reportado por condóminos y por el personal. Asígnalas a ti o a otro
-            operador para empezar a atenderlas.
-          </Text>
-          {loadingBoardTasks ? (
-            <ActivityIndicator color={ui.primary} />
-          ) : unassignedInBoard.length === 0 ? (
-            <Text style={{ color: ui.textMuted, fontSize: 12 }}>
-              No hay incidencias sin asignar en esta colonia.
-            </Text>
-          ) : (
-            <View style={{ gap: 8 }}>
-              {unassignedInBoard.map((t) => (
-                <View
-                  key={t.id}
-                  style={{
-                    borderWidth: 1,
-                    borderColor: ui.borderSoft,
-                    borderRadius: 10,
-                    padding: 10,
-                    gap: 6,
-                  }}
-                >
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-                    <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700", flex: 1 }} numberOfLines={1}>
-                      {t.title}
-                    </Text>
-                    <Text style={{ color: ui.primary, fontSize: 11, fontWeight: "700" }}>
-                      {STATUS_LABEL[t.status] ?? t.status}
-                    </Text>
-                  </View>
-                  {!!t.reportedBy && (
-                    <Text style={{ color: ui.textMuted, fontSize: 11 }}>
-                      Reportada por: {userLabel(t.reportedBy)}
-                    </Text>
-                  )}
-                  {reassigningTaskId === t.id ? (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <View style={{ flex: 1 }}>
-                        <Select
-                          value=""
-                          onChange={(v) => reassign(t, v)}
-                          options={users.map((u) => ({
-                            label: myId && u.id === String(myId) ? `${u.label} (yo)` : u.label,
-                            value: u.id,
-                          }))}
-                          placeholder="Elige a quién asignar"
-                        />
-                      </View>
-                      {savingAssignee && <ActivityIndicator size="small" color={ui.primary} />}
-                    </View>
-                  ) : (
-                    <Pressable onPress={() => setReassigningTaskId(t.id)}>
-                      <Text style={{ color: ui.primary, fontSize: 12, fontWeight: "700" }}>
-                        Asignar
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              ))}
-            </View>
-          )}
-        </Card>
-
-        <Card>
-          <Text style={{ fontWeight: "800", color: ui.text, fontSize: 14, marginBottom: 8 }}>
-            Incidencias que he registrado
-          </Text>
-          {loadingRecent ? (
-            <ActivityIndicator color={ui.primary} />
-          ) : recent.length === 0 ? (
-            <Text style={{ color: ui.textMuted, fontSize: 12 }}>Todavía no registras ninguna.</Text>
-          ) : (
-            <View style={{ gap: 6 }}>
-              {recent.map((t) => (
-                <View
-                  key={t.id}
-                  style={{
-                    borderWidth: 1,
-                    borderColor: ui.borderSoft,
-                    borderRadius: 10,
-                    padding: 10,
-                    gap: 2,
-                  }}
-                >
-                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                    <Text style={{ color: ui.text, fontSize: 13, fontWeight: "700" }} numberOfLines={1}>
-                      {t.title}
-                    </Text>
-                    <Text style={{ color: ui.primary, fontSize: 11, fontWeight: "700" }}>
-                      {STATUS_LABEL[t.status] ?? t.status}
-                    </Text>
-                  </View>
-                  <Text style={{ color: ui.textMuted, fontSize: 11 }}>{fmtDate(t.createdAt)}</Text>
-                </View>
-              ))}
-            </View>
-          )}
-        </Card>
+    <Dialog visible={visible} testID="op-incident-form" title="Reportar incidencia" onClose={onClose}
+      primary={{ label: "Reportar", onPress: submit, loading: saving, disabled: attempted && (!!problem || !!descProblem), testID: "op-incident-form-submit" }}
+      secondary={{ label: "Cancelar", onPress: onClose }}>
+      <View style={{ gap: space[4] }}>
+        {error ? <Banner tone="error" message={error} /> : null}
+        <Text style={[type.body, { color: color.text.secondary }]}>{`Condominio: ${boardName}`}</Text>
+        <TextField label="Título" required testID="op-incident-form-title" value={title} onChangeText={setTitle} maxLength={120}
+          onBlur={() => setTouched(true)} errorText={touched || attempted ? problem ?? undefined : undefined} placeholder="Ej. Fuga de agua en la cisterna" />
+        <TextField label="Descripción (opcional)" kind="multiline" testID="op-incident-form-description" value={description} onChangeText={setDescription}
+          maxLength={1000} errorText={descProblem ?? undefined} helperText={`${description.length}/1000`} />
+        <Select label="Asignar a" testID="op-incident-form-assignee" value={assignee} onChange={setAssignee}
+          options={[{ value: "", label: "Sin asignar" }, ...options]} />
       </View>
-    </ScrollView>
+    </Dialog>
   );
 }
 
-function Card({ children, tone = "default" }: { children: React.ReactNode; tone?: "default" | "danger" }) {
-  return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 16,
-        padding: 16,
-        backgroundColor: tone === "danger" ? "rgba(220,38,38,0.06)" : ui.surface,
-        gap: 10,
-        ...(Platform.OS === "web" ? ({ boxShadow: "0 8px 24px rgba(21,19,31,0.08)" } as any) : {}),
-      }}
-    >
-      {children}
-    </View>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <View style={{ gap: 6 }}>
-      <Text style={{ color: ui.textMuted, fontSize: 12, fontWeight: "600" }}>{label}</Text>
-      {children}
-    </View>
-  );
-}
-
-const inputStyle = {
-  backgroundColor: ui.bg,
-  borderWidth: 1,
-  borderColor: ui.border,
-  borderRadius: 8,
-  paddingHorizontal: 10,
-  paddingVertical: 10,
-  color: ui.text,
-  fontSize: 14,
-} as const;
-
-function Select({
-  value,
-  onChange,
-  options,
-  placeholder,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  options: { label: string; value: string }[];
-  placeholder?: string;
+function AssignDialog({ task, options, onClose, onDone }: {
+  task: TaskDto | null; options: { value: string; label: string }[]; onClose: () => void; onDone: (t: TaskDto, name: string) => void;
 }) {
-  if (Platform.OS === "web") {
-    return (
-      <select
-        value={value}
-        onChange={(e) => onChange(e.currentTarget.value)}
-        style={{
-          padding: 10,
-          borderRadius: 8,
-          border: `1px solid ${ui.border}`,
-          backgroundColor: ui.bg,
-          color: ui.text,
-          fontSize: 14,
-        }}
-      >
-        {placeholder && <option value="">{placeholder}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
+  const [who, setWho] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { if (task) { setWho(options[0]?.value ?? ""); setSaving(false); setError(null); } }, [task]); // eslint-disable-line react-hooks/exhaustive-deps
+  const submit = async () => {
+    if (!task || !who || saving) return;
+    setSaving(true); setError(null);
+    try {
+      // El servidor conserva dueDate cuando no se manda.
+      await updateTask(task.id, { title: task.title, description: task.description ?? "", assigneeId: who });
+      const label = options.find((o) => o.value === who)?.label ?? "la persona elegida";
+      onDone(task, label === "Yo" ? "ti" : label);
+    } catch (e: any) {
+      console.warn("[OperatorIncidents] falló asignar", e?.status ?? "");
+      setError(errorText(e));
+    } finally { setSaving(false); }
+  };
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {options.map((o) => (
-        <Pressable
-          key={o.value}
-          onPress={() => onChange(o.value)}
-          style={{
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-            borderRadius: 999,
-            borderWidth: 1,
-            borderColor: value === o.value ? ui.primary : ui.border,
-            backgroundColor: value === o.value ? ui.primarySoft : "transparent",
-          }}
-        >
-          <Text style={{ color: value === o.value ? ui.primary : ui.text, fontSize: 12, fontWeight: "600" }}>
-            {o.label}
-          </Text>
-        </Pressable>
-      ))}
-    </View>
+    <Dialog visible={!!task} testID="op-incident-assign-dialog" title={task ? `Asignar “${task.title}”` : ""} onClose={onClose}
+      primary={{ label: "Asignar", onPress: submit, loading: saving, disabled: !who, testID: "op-incident-assign-confirm" }}
+      secondary={{ label: "Cancelar", onPress: onClose }}>
+      <View style={{ gap: space[4] }}>
+        {error ? <Banner tone="error" message={error} /> : null}
+        <Select label="Responsable" testID="op-incident-assign-who" value={who} onChange={setWho} options={options} placeholder="Elige a una persona" />
+      </View>
+    </Dialog>
   );
 }

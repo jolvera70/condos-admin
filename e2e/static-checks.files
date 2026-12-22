@@ -79,3 +79,4 @@ components/units/ResidentAccessDialog.tsx
 lib/units.ts
 app/(operator)/unidades.tsx
 app/(company)/board-units.tsx
+app/(operator)/incidencias.tsx
