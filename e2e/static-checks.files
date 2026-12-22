@@ -73,3 +73,9 @@ components/announcements/AnnouncementCard.tsx
 components/announcements/AnnouncementFormDialog.tsx
 app/(operator)/comunicados.tsx
 app/(company)/board-announcements.tsx
+components/units/UnitsView.tsx
+components/units/UnitFormDialog.tsx
+components/units/ResidentAccessDialog.tsx
+lib/units.ts
+app/(operator)/unidades.tsx
+app/(company)/board-units.tsx
