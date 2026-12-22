@@ -121,7 +121,7 @@ export default function BoardsCompany() {
         { label: "Unidades", icon: "home-outline", testID: `board-go-units-${b.id}`, onPress: close(() => go("/(company)/board-units", p)) },
         { label: "Egresos", icon: "wallet-outline", testID: `board-go-expenses-${b.id}`, onPress: close(() => go("/(company)/board-expenses", p)) },
         { label: "Comunicados", icon: "megaphone-outline", testID: `board-go-announcements-${b.id}`, onPress: close(() => go("/(company)/board-announcements", p)) },
-        { label: "Amenidades", icon: "calendar-outline", testID: `board-go-amenities-${b.id}`, onPress: close(() => go("/(company)/board-amenities", p)) },
+        { label: "Áreas comunes", icon: "calendar-outline", testID: `board-go-amenities-${b.id}`, onPress: close(() => go("/(company)/board-amenities", p)) },
       );
       if (canSeePaymentInfo) {
         items.push({ label: "Datos de pago", icon: "card-outline", testID: `board-go-payment-info-${b.id}`, onPress: close(() => go("/(company)/board-payment-info", p)) });

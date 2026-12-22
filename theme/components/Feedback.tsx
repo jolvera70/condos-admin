@@ -4,7 +4,7 @@
  */
 import { Ionicons } from "@expo/vector-icons";
 import React, { createContext, useCallback, useContext, useRef, useState } from "react";
-import { Modal, Platform, Pressable, Text, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { Button, webFocus } from "./Button";
 import { Skeleton } from "./DataDisplay";
 import { FeedbackTone, color, layout, radius, shadow, space, type } from "../tokens";
@@ -91,19 +91,22 @@ export function LoadingState({ variant = "list", rows = 4, testID }: { variant?:
 }
 
 /* ---------------- Dialog ---------------- */
-export function Dialog({ visible, title, children, onClose, primary, secondary, destructive, testID }: {
+export function Dialog({ visible, title, children, onClose, primary, secondary, destructive, testID, scrollable }: {
   visible: boolean; title: string; children?: React.ReactNode; onClose: () => void;
   primary?: { label: string; onPress: () => void; loading?: boolean; disabled?: boolean; testID?: string };
   secondary?: { label: string; onPress: () => void; testID?: string };
   destructive?: boolean; testID?: string;
+  /** UI-PERSONAL: formularios largos; el contenido se desplaza y título y botones quedan fijos. */
+  scrollable?: boolean;
 }) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: color.bg.overlay, alignItems: "center", justifyContent: "center", padding: space[4] }}>
         <View testID={testID} accessibilityRole={"dialog" as any} aria-modal aria-label={title}
-          style={[{ width: 520, maxWidth: "100%", backgroundColor: color.bg.surface, borderRadius: radius.xl, padding: space[6], gap: space[4] }, floating("lg")]}>
+          style={[{ width: 520, maxWidth: "100%", maxHeight: "100%", backgroundColor: color.bg.surface, borderRadius: radius.xl, padding: space[6], gap: space[4] }, floating("lg")]}>
           <Text accessibilityRole="header" style={[type.h2, { color: color.text.primary }]}>{title}</Text>
-          {typeof children === "string" ? <Text style={[type.body, { color: color.text.secondary }]}>{children}</Text> : children}
+          {typeof children === "string" ? <Text style={[type.body, { color: color.text.secondary }]}>{children}</Text>
+            : scrollable ? <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: space[1] }}>{children}</ScrollView> : children}
           {(primary || secondary) && (
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], flexWrap: "wrap" }}>
               {secondary && <Button testID={secondary.testID} label={secondary.label} onPress={secondary.onPress} variant="ghost" />}

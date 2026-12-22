@@ -6,7 +6,7 @@
  */
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { color, fontFamily, layout, radius, space, type } from "../tokens";
 import { webFocus } from "./Button";
 import { TextField } from "./TextField";
@@ -109,8 +109,8 @@ export function isValidDateOnly(v: string): boolean {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
-export function DateField({ label, value, onChange, min, helperText, errorText, required, testID }: {
-  label: string; value: string; onChange: (v: string) => void; min?: string;
+export function DateField({ label, value, onChange, min, max, helperText, errorText, required, testID }: {
+  label: string; value: string; onChange: (v: string) => void; min?: string; max?: string;
   helperText?: string; errorText?: string; required?: boolean; testID?: string;
 }) {
   const id = `date-${label.replace(/\W+/g, "-")}`;
@@ -118,7 +118,7 @@ export function DateField({ label, value, onChange, min, helperText, errorText, 
   if (Platform.OS === "web") {
     return (
       <FieldFrame id={id} label={label} required={required} helperText={helperText} errorText={errorText}>
-        <input id={id} type="date" data-testid={testID} aria-labelledby={`${id}-label`} aria-invalid={!!errorText} value={value} min={min}
+        <input id={id} type="date" data-testid={testID} aria-labelledby={`${id}-label`} aria-invalid={!!errorText} value={value} min={min} max={max}
           onChange={(e) => onChange(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
           style={webControlStyle(focused, !!errorText)} />
       </FieldFrame>
@@ -129,5 +129,38 @@ export function DateField({ label, value, onChange, min, helperText, errorText, 
     <TextField label={label} value={value} onChangeText={(t) => onChange(t.replace(/[^\d-]/g, "").slice(0, 10))}
       placeholder="AAAA-MM-DD" keyboardType="numbers-and-punctuation" testID={testID} required={required}
       errorText={errorText ?? (invalid ? "Escribe una fecha válida (AAAA-MM-DD)." : undefined)} helperText={helperText} />
+  );
+}
+
+/**
+ * UI-PERSONAL (ui-op-cond.md §3.1): barra de filtros. ≥ 768 px: búsqueda a lo ancho y filtros a la derecha; más angosto,
+ * todo apilado a ancho completo. La búsqueda lleva ícono y un botón "Limpiar búsqueda" cuando hay texto.
+ */
+export function FilterBar({ search, children, testID }: {
+  search?: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; testID?: string };
+  children?: React.ReactNode; testID?: string;
+}) {
+  const { width } = useWindowDimensions();
+  const mobile = width < layout.breakpointMobile;
+  const items = React.Children.toArray(children).filter(Boolean);
+  return (
+    <View testID={testID} style={{ flexDirection: mobile ? "column" : "row", gap: space[3], alignItems: mobile ? "stretch" : "flex-end", flexWrap: mobile ? "nowrap" : "wrap" }}>
+      {search ? (
+        <View style={{ flex: mobile ? undefined : 2, minWidth: mobile ? undefined : 240, flexDirection: "row", alignItems: "flex-end", gap: space[2] }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <TextField label={search.label} testID={search.testID} value={search.value} onChangeText={search.onChange}
+              placeholder={search.placeholder} autoCapitalize="none" accessibilityRole={"search" as any} />
+          </View>
+          {search.value ? (
+            <Pressable onPress={() => search.onChange("")} accessibilityRole="button" accessibilityLabel="Limpiar búsqueda"
+              testID={search.testID ? `${search.testID}-clear` : undefined}
+              style={(s: any) => [{ width: layout.minTouch, height: layout.minTouch, alignItems: "center", justifyContent: "center", borderRadius: radius.md }, webFocus(!!s.focused)]}>
+              <Ionicons name="close-circle-outline" size={20} color={color.text.muted} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {items.map((c, i) => <View key={i} style={{ flex: mobile ? undefined : 1, minWidth: mobile ? undefined : 180 }}>{c}</View>)}
+    </View>
   );
 }

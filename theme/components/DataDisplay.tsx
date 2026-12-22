@@ -5,8 +5,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
 import { Platform, Pressable, ScrollView, Text, TextStyle, View, ViewStyle } from "react-native";
-import { chargeStatusLabel, formatMoney, reconciliationLabel, taskStatusLabel } from "../format";
-import { FeedbackTone, chargeStatus, color, layout, radius, reconciliationStatus, shadow, space, taskStatus, type } from "../tokens";
+import { formatMoney, reconciliationLabel, statusInfo } from "../format";
+import { FeedbackTone, StatusMap, chargeStatus, color, layout, radius, reconciliationStatus, shadow, space, taskStatus, type } from "../tokens";
 import { webFocus } from "./Button";
 
 const cardShadow: any = Platform.OS === "web" ? { boxShadow: shadow.sm.web } : shadow.sm.native;
@@ -127,9 +127,20 @@ export function Badge({ label, tone = "neutral", icon, size = "md", testID }: {
 }
 
 /** Traduce el enum del backend (ícono + texto + color). Un estado desconocido → "Sin estado" neutro. */
-export function ChargeStatusBadge({ status, testID = "charge-status-badge" }: { status?: string | null; testID?: string }) {
-  const s = (status && (chargeStatus as any)[status]) as { tone: FeedbackTone; icon: string } | undefined;
-  return <Badge testID={testID} label={chargeStatusLabel(status)} tone={s?.tone ?? "neutral"} icon={s?.icon ?? "help-circle-outline"} />;
+export function ChargeStatusBadge({ status, testID = "charge-status-badge", size = "md" }: { status?: string | null; testID?: string; size?: "sm" | "md" }) {
+  return <StatusBadge status={status} map={chargeStatus as StatusMap} size={size} testID={testID} />;
+}
+
+/**
+ * UI-PERSONAL (§3.1): estado traducido con etiqueta, tono e ícono a partir de un mapa de `theme/tokens`. Nunca solo
+ * color ni el enum: un valor desconocido se ve como "Sin estado" neutro. Si el mapa dice `null`, no se pinta nada.
+ */
+export function StatusBadge({ status, map, size = "md", testID }: {
+  status?: string | null; map: StatusMap; size?: "sm" | "md"; testID?: string;
+}) {
+  const s = statusInfo(status, map);
+  if (!s) return null;
+  return <Badge testID={testID} size={size} label={s.label} tone={s.tone} icon={s.icon} />;
 }
 export function ReconciliationBadge({ status, testID = "reconciliation-badge" }: { status?: string | null; testID?: string }) {
   const s = (status && (reconciliationStatus as any)[status]) as { tone: FeedbackTone; icon: string } | undefined;
@@ -206,8 +217,7 @@ export function ListRow({ title, subtitle, trailing, trailingSub, leadingIcon, l
 
 /** S7 (§D7.2): estado de tarea traducido (ícono + texto + tono). Desconocido → "Sin estado" neutro. */
 export function TaskStatusBadge({ status, testID = "task-status-badge", size = "md" }: { status?: string | null; testID?: string; size?: "sm" | "md" }) {
-  const s = (status && (taskStatus as any)[status]) as { tone: FeedbackTone; icon: string } | undefined;
-  return <Badge testID={testID} size={size} label={taskStatusLabel(status)} tone={s?.tone ?? "neutral"} icon={s?.icon ?? "help-circle-outline"} />;
+  return <StatusBadge status={status} map={taskStatus as unknown as StatusMap} size={size} testID={testID} />;
 }
 
 /* ---------------- Tabs ---------------- */

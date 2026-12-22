@@ -9,7 +9,7 @@
  *
  * Enums: la traducción vive SOLO aquí (chargeStatusLabel, reconciliationLabel, paymentMethodLabel).
  */
-import { chargeStatus, paymentMethodLabels as METHOD_LABELS, reconciliationStatus, taskStatus } from "./tokens";
+import { FeedbackTone, StatusMap, chargeStatus, paymentMethodLabels as METHOD_LABELS, reconciliationStatus, taskStatus } from "./tokens";
 
 export const BUSINESS_TZ = "America/Mexico_City";
 const CDMX_OFFSET_MS = -6 * 60 * 60 * 1000;
@@ -174,4 +174,13 @@ export function roleLabel(role?: string | null): string {
 const USER_STATUS_LABELS: Record<string, string> = { ACTIVE: "Activo", SUSPENDED: "Suspendido", ARCHIVED: "Desactivado" };
 export function userStatusLabel(status?: string | null): string {
   return (status && USER_STATUS_LABELS[status]) || "Sin estado";
+}
+
+/**
+ * UI-PERSONAL (§3.4): etiqueta, tono e ícono de un estado según su mapa. Desconocido → "Sin estado" neutro (nunca el
+ * enum). `null` → ese estado no lleva badge.
+ */
+export function statusInfo(status: string | null | undefined, map: StatusMap): { label: string; tone: FeedbackTone; icon: string } | null {
+  if (status && Object.prototype.hasOwnProperty.call(map, status)) return map[status];
+  return { label: "Sin estado", tone: "neutral", icon: "help-circle-outline" };
 }
