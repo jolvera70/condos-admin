@@ -161,3 +161,17 @@ export function timeAgo(s: DateInput, now: Date = new Date()): string {
   if (days < 7) return `hace ${days} ${days === 1 ? "día" : "días"}`;
   return formatDate(d);
 }
+
+/** UI-USUARIOS (§B3.2): rol de una persona en español; desconocido → "Sin rol" (nunca el enum). */
+const ROLE_LABELS: Record<string, string> = {
+  ADMINISTRADOR: "Administrador", SUPERVISOR: "Supervisor", OPERATIVO: "Operativo", CONDOMINO: "Condómino", SUPERADMIN: "Soporte condomina",
+};
+export function roleLabel(role?: string | null): string {
+  return (role && ROLE_LABELS[role]) || "Sin rol";
+}
+
+/** UI-USUARIOS (§B3.2): estado de acceso en español; desconocido → "Sin estado". */
+const USER_STATUS_LABELS: Record<string, string> = { ACTIVE: "Activo", SUSPENDED: "Suspendido", ARCHIVED: "Desactivado" };
+export function userStatusLabel(status?: string | null): string {
+  return (status && USER_STATUS_LABELS[status]) || "Sin estado";
+}

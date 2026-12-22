@@ -8,7 +8,7 @@ export const COMPANY_NAV: NavItem[] = [
   // TAREAS-ORG: todas las tareas de los condominios (ADMINISTRADOR y SUPERVISOR; el operativo usa "Mis tareas").
   { label: "Tareas", route: "/(company)/org-tasks", icon: "checkmark-done-outline" },
   { label: "Mis tareas", route: "/(ops)/tasks", icon: "checkbox-outline" },
-  { label: "Operadores", route: "/(company)/users", icon: "people-outline" },
+  { label: "Usuarios", route: "/(company)/users", icon: "people-outline" },
   { label: "Reportes", route: "/(company)/reports", icon: "bar-chart-outline" },
 ];
 

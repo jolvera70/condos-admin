@@ -258,6 +258,9 @@ test("S9-05 (9): CSV de Cobranza en el cliente; Trabajo con token; 500 → Toast
   });
   const res = await open(page, a.map);
   await expect(page.getByTestId("reports-kpi-billed")).toContainText("$165,000");
+  // Esperar a que terminen las peticiones de la tendencia antes de contar (antes era intermitente en móvil).
+  await expect(page.getByTestId("reports-chart-collection-trend")).toBeVisible();
+  await page.waitForLoadState("networkidle");
   const before = res.log.length;
   const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("reports-csv").click()]);
   expect(dl.suggestedFilename()).toBe("cobranza-2026-12.csv");

@@ -1,1439 +1,399 @@
 // app/(company)/users.tsx
-import { passwordProblem } from "../../lib/passwordPolicy";
-import { Picker } from "@react-native-picker/picker";
-import { useRouter } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+// UI-USUARIOS (team/sprints/condominios-ui.md, Parte B): "¿quién tiene acceso a mi empresa y con qué permisos?".
+// Pestañas Personal / Condóminos, búsqueda y filtros locales sobre UNA petición a /user/users; las unidades de los
+// condóminos se piden solo al abrir su pestaña (una vez por visita, errores visibles). El rol y el estado salen de la
+// asignación de ESTA organización (lib/people.ts). Las acciones (editar, cambiar rol, suspender, reactivar,
+// desactivar) están en un menú por persona, con confirmación, y solo aparecen donde el servidor las acepta
+// (canActOn = misma matriz que UserRole.canManage; nadie sobre sí mismo). La organización es la del JWT.
+import { Ionicons } from "@expo/vector-icons";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import Head from "expo-router/head";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Dimensions, Text, useWindowDimensions, View } from "react-native";
 import {
-  ActionSheetIOS,
-  ActivityIndicator,
-  FlatList,
-  Image,
-  Platform,
-  Pressable,
-  SafeAreaView,
-  Text,
-  TextInput,
-  View,
-  useWindowDimensions
-} from "react-native";
+  Badge, Banner, Button, Card, DataTable, Dialog, EmptyState, ErrorState, IconButton, LoadingState, Menu, PageHeader,
+  Screen, Select, Skeleton, Tabs, TextField, color, initials, layout, radius, roleLabel, space, type, useToast,
+  userStatusLabel, type FeedbackTone, type MenuItem,
+} from "@/theme";
+import { EditPersonDialog } from "../../components/people/EditPersonDialog";
+import { InviteDialog } from "../../components/people/InviteDialog";
+import { RoleDialog } from "../../components/people/RoleDialog";
 import { apiAuth } from "../../lib/api";
+import { BoardItem, toBoardItems } from "../../lib/boards";
 import {
-  Role,
-  allowedRoleOptionsFor,
-  canManage,
-  highestRoleInOrg,
-} from "../../lib/rbac";
+  NO_UNIT, PersonDto, PersonVm, StatusFilter, UserStatus, canActOn, canReactivate, filterPeople,
+  isSelf, staffRoleOptions, tabCounts, toPeople, unitIndex,
+} from "../../lib/people";
+import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
-const condosLogo = require("../../assets/images/iconCondos.png");
+import { useSource } from "../../lib/useSource";
 
-/* ================== Tema Condos / Lokaly ================== */
-const ui = {
-  bg: "#FBF1E1",
-  bgSoft: "#FFFFFF",
-  surface: "#FFFFFF",
-  surfaceAlt: "#F5EAD8",
-  card: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  borderSoft: "rgba(21,19,31,0.06)",
-  primary: "#5B4CE0",
-  primarySoft: "rgba(91,76,224,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-  danger: "#DC2626",
+type Tab = "staff" | "condominos";
+const MENU_WIDTH = 260;
+
+const ROLE_ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
+  SUPERADMIN: "shield-outline", ADMINISTRADOR: "shield-checkmark-outline", SUPERVISOR: "eye-outline",
+  OPERATIVO: "construct-outline", CONDOMINO: "home-outline",
 };
-
-/* ================== Tipos ================== */
-type OrgOpt = { orgId: string; name: string };
-type Status = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
-type UserItem = {
-  id: string;
-  email: string;
-  fullName?: string;
-  roles?: string[];
-  orgs?: Array<{ orgId: string; role: Role | string; status?: Status }>;
-  status?: Status;
+const STATUS_BADGE: Record<UserStatus, { tone: FeedbackTone; icon: string }> = {
+  ACTIVE: { tone: "success", icon: "checkmark-circle-outline" },
+  SUSPENDED: { tone: "warning", icon: "pause-circle-outline" },
+  ARCHIVED: { tone: "neutral", icon: "close-circle-outline" },
 };
-const STATUS_OPTS: Status[] = ["ACTIVE", "SUSPENDED"];
+const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
+  { value: "active", label: "Activos" }, { value: "suspended", label: "Suspendidos" },
+  { value: "archived", label: "Desactivados" }, { value: "all", label: "Todos" },
+];
 
-type StatusFilter = "ALL" | "ACTIVE" | "SUSPENDED" | "ARCHIVED";
+const RoleBadge = ({ role }: { role: Role | null }) =>
+  <Badge size="sm" label={roleLabel(role)} icon={(role && ROLE_ICON[role]) || "help-circle-outline"} />;
+const StatusBadge = ({ status }: { status: UserStatus }) =>
+  <Badge size="sm" label={userStatusLabel(status)} tone={STATUS_BADGE[status].tone} icon={STATUS_BADGE[status].icon} />;
+const ReadOnly = () => (
+  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    <Ionicons name="lock-closed-outline" size={14} color={color.text.muted} />
+    <Text style={[type.caption, { color: color.text.muted }]}>Solo lectura</Text>
+  </View>
+);
 
-/** Separa el personal de la empresa (staff) de los condóminos: no deben mezclarse. */
-type RoleGroup = "STAFF" | "CONDOMINO";
-const isStaffRole = (r: string) => r !== "CONDOMINO";
-
-/* ================== Breakpoints ================== */
-const useBreakpoints = () => {
-  const { width } = useWindowDimensions();
-  return {
-    width,
-    isPhone: width < 768,
-    isTablet: width >= 768 && width < 1024,
-    isDesktop: width >= 1024,
-  };
-};
-
-/* ================== Select adaptativo ================== */
-type Option<T extends string> = { label: string; value: T };
-function Select<T extends string>({
-  value,
-  options,
-  onChange,
-  minWidth = 160,
-  testID,
-  disabled = false,
-}: {
-  value: T;
-  options: Option<T>[];
-  onChange: (v: T) => void;
-  minWidth?: number;
-  testID?: string;
-  disabled?: boolean;
-}) {
-  if (Platform.OS === "web") {
-    return (
-      <select
-        disabled={disabled}
-        data-testid={testID}
-        value={value}
-        onChange={(e) => onChange(e.currentTarget.value as T)}
-        style={{
-          minWidth,
-          padding: 10,
-          borderRadius: 999,
-          border: `1px solid ${ui.border}` as any,
-          background: disabled ? "#020617" : ui.bgSoft,
-          color: disabled ? ui.textMuted : ui.text,
-          cursor: disabled ? "not-allowed" : "pointer",
-          fontSize: 13,
-        }}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
-
-  if (Platform.OS === "ios") {
-    const current =
-      options.find((o) => o.value === value)?.label ?? String(value);
-    return (
-      <Pressable
-        disabled={disabled}
-        onPress={() => {
-          if (disabled) return;
-          ActionSheetIOS.showActionSheetWithOptions(
-            {
-              options: [...options.map((o) => o.label), "Cancelar"],
-              cancelButtonIndex: options.length,
-              userInterfaceStyle: "dark",
-            },
-            (idx) => {
-              if (idx != null && idx >= 0 && idx < options.length) {
-                onChange(options[idx].value);
-              }
-            }
-          );
-        }}
-        style={{
-          minWidth,
-          borderWidth: 1,
-          borderColor: ui.border,
-          borderRadius: 999,
-          paddingVertical: 10,
-          paddingHorizontal: 14,
-          backgroundColor: disabled ? "#020617" : ui.bgSoft,
-          opacity: disabled ? 0.6 : 1,
-        }}
-      >
-        <Text style={{ fontWeight: "600", color: ui.text }}>{current}</Text>
-      </Pressable>
-    );
-  }
-
-  // Android
-  return (
-    <View
-      style={{
-        minWidth,
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 999,
-        overflow: "hidden",
-        backgroundColor: disabled ? "#020617" : ui.bgSoft,
-        height: 44,
-        justifyContent: "center",
-        opacity: disabled ? 0.6 : 1,
-      }}
-    >
-      <Picker
-        enabled={!disabled}
-        selectedValue={value}
-        onValueChange={(v) => onChange(v as T)}
-        mode="dropdown"
-        style={{ height: 44, width: "100%", color: ui.text }}
-        dropdownIconColor={ui.text}
-      >
-        {options.map((o) => (
-          <Picker.Item key={o.value} label={o.label} value={o.value} />
-        ))}
-      </Picker>
-    </View>
-  );
+function placeMenu(r: { x: number; y: number; w: number; h: number }, items: number) {
+  const win = Dimensions.get("window");
+  const height = items * layout.minTouch + 72;
+  const below = r.y + r.h + 4;
+  const top = below + height <= win.height - space[2] ? below : Math.max(space[2], r.y - height - 4);
+  const left = Math.min(Math.max(space[2], r.x + r.w - MENU_WIDTH), win.width - MENU_WIDTH - space[2]);
+  return { top, left };
 }
 
-/* ================== UI helpers ================== */
-function PillButton({
-  label,
-  onPress,
-  disabled,
-  tone = "primary",
-  size = "md",
-  style,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  tone?: "primary" | "secondary" | "warning" | "danger";
-  size?: "sm" | "md";
-  style?: any;
-}) {
-  const palette = {
-    primary: { bg: "#5B4CE0", fg: "#FFFFFF" },
-    secondary: { bg: "rgba(21,19,31,0.06)", fg: ui.text },
-    warning: { bg: "rgba(217,119,6,0.12)", fg: "#A16207" },
-    danger: { bg: "rgba(220,38,38,0.10)", fg: "#B91C1C" },
-  } as const;
-  const p = palette[tone];
-  const pv = size === "sm" ? 7 : 9;
-  const ph = size === "sm" ? 12 : 14;
-  const fs = size === "sm" ? 11 : 13;
+/** Unidades por condominio: undefined = cargando, "error" = falló. */
+type UnitsState = Record<string, any[] | "error" | undefined>;
 
-  return (
-    <Pressable
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        {
-          backgroundColor: p.bg,
-          opacity: disabled ? 0.5 : pressed ? 0.85 : 1,
-          borderRadius: 999,
-          paddingVertical: pv,
-          paddingHorizontal: ph,
-        },
-        style,
-      ]}
-    >
-      <Text style={{ color: p.fg, fontWeight: "600", fontSize: fs }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function RoleBadge({ role }: { role: Role }) {
-  const palette: Record<Role, { bg: string; fg: string }> = {
-    SUPERADMIN: { bg: "rgba(220,38,38,0.12)", fg: "#B91C1C" },
-    ADMINISTRADOR: { bg: "rgba(37,99,235,0.12)", fg: "#1D4ED8" },
-    SUPERVISOR: { bg: "rgba(217,119,6,0.14)", fg: "#A16207" },
-    OPERATIVO: { bg: "rgba(13,148,136,0.12)", fg: "#0F766E" },
-    CONDOMINO: { bg: "rgba(91,76,224,0.12)", fg: "#5B4CE0" },
-  };
-  const { bg, fg } = palette[role] ?? { bg: ui.bgSoft, fg: ui.text };
-  return (
-    <View
-      style={{
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 999,
-        backgroundColor: bg,
-      }}
-    >
-      <Text style={{ color: fg, fontWeight: "700", fontSize: 11 }}>
-        {role}
-      </Text>
-    </View>
-  );
-}
-
-function StatusBadge({ status }: { status?: string }) {
-  const s = (status ?? "ACTIVE").toUpperCase();
-  const map = {
-    ACTIVE: { bg: "rgba(22,163,74,0.14)", fg: "#15803D", label: "ACTIVO" },
-    SUSPENDED: {
-      bg: "rgba(107,114,128,0.14)",
-      fg: "#4B5563",
-      label: "SUSPENDIDO",
-    },
-    ARCHIVED: {
-      bg: "rgba(220,38,38,0.12)",
-      fg: "#B91C1C",
-      label: "ARCHIVADO",
-    },
-  } as const;
-  const { bg, fg, label } = map[s as keyof typeof map] ?? map.ACTIVE;
-  return (
-    <View
-      style={{
-        backgroundColor: bg,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 999,
-      }}
-    >
-      <Text style={{ color: fg, fontWeight: "700", fontSize: 11 }}>
-        {label}
-      </Text>
-    </View>
-  );
-}
-
-function Chip({ label }: { label: string }) {
-  return (
-    <View
-      style={{
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 999,
-        backgroundColor: ui.bgSoft,
-        borderWidth: 1,
-        borderColor: ui.borderSoft,
-      }}
-    >
-      <Text style={{ color: ui.textMuted, fontWeight: "600", fontSize: 11 }}>
-        {label}
-      </Text>
-    </View>
-  );
-}
-
-function MetricCard({
-  label,
-  value,
-}: {
-  label: string;
-  value: number | string;
-}) {
-  return (
-    <View
-      style={{
-        flex: 1,
-        minWidth: 90,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: ui.border,
-        backgroundColor: ui.bgSoft,
-      }}
-    >
-      <Text
-        style={{
-          color: ui.textMuted,
-          fontSize: 11,
-          marginBottom: 4,
-        }}
-      >
-        {label}
-      </Text>
-      <Text
-        style={{
-          color: ui.text,
-          fontWeight: "800",
-          fontSize: 18,
-        }}
-      >
-        {value}
-      </Text>
-    </View>
-  );
-}
-
-/* ================== Pantalla ================== */
-export default function UsersCompany() {
+export default function CompanyUsers() {
   const router = useRouter();
-  const { me, logout } = useApp();
-  const { width, isPhone, isTablet, isDesktop } = useBreakpoints();
+  const toast = useToast();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const { me } = useApp();
+  const { width } = useWindowDimensions();
+  const isMobile = width < layout.breakpointMobile;
 
-  const maxW = isDesktop ? 1100 : isTablet ? 880 : width;
-  const gutter = isTablet || isDesktop ? 16 : 10;
-  const numColumns = isTablet || isDesktop ? 2 : 1;
+  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const myRole = highestRoleInOrg(me, orgId);
+  const isSupervisor = myRole === "SUPERVISOR";
+  const staffOptions = useMemo(() => staffRoleOptions(me, orgId), [me, orgId]);
+  const tab: Tab = params.tab === "condominos" ? "condominos" : "staff";
 
-  const [orgs, setOrgs] = useState<OrgOpt[]>([]);
-  const [orgId, setOrgId] = useState("");
-  const [users, setUsers] = useState<UserItem[]>([]);
-  const [msg, setMsg] = useState("");
+  /* ---------- Fuentes ---------- */
+  const q = `orgId=${encodeURIComponent(orgId)}`;
+  const usersSrc = useSource<PersonDto[]>(orgId || null, async () => {
+    const raw: any = await apiAuth(`/user/users?${q}`, "GET");
+    return Array.isArray(raw) ? raw : raw?.content ?? [];
+  }, "user/users");
+  const boardsSrc = useSource<BoardItem[]>(orgId || null,
+    async () => toBoardItems(await apiAuth(`/board/boards?${q}&size=200`, "GET")).filter((b) => !b.archived), "board/boards");
+  const boards = boardsSrc.data ?? [];
 
-  // Colonias (boards) del org, y a qué colonia/unidad pertenece cada condómino
-  // (residentUserId -> unidad). Los condóminos de colonias distintas no deben
-  // listarse juntos.
-  const NO_BOARD = "__sin_colonia__";
-  const [boards, setBoards] = useState<{ id: string; name: string }[]>([]);
-  const [boardFilter, setBoardFilter] = useState<string>("");
-  const [unitByUserId, setUnitByUserId] = useState<
-    Record<string, { boardId: string; boardName: string; identifier: string }>
-  >({});
-  const [loading, setLoading] = useState(false);
-
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
-  const [roleGroup, setRoleGroup] = useState<RoleGroup>("STAFF");
-
-  /* ------- cargar tenants ------- */
-  async function fetchTenantsByIds(ids: string[]) {
-    if (!ids.length) return [];
-    try {
-      const res = await apiAuth(
-        `/tenant/lookup?ids=${encodeURIComponent(ids.join(","))}`,
-        "GET"
-      );
-      const list = Array.isArray(res) ? res : res?.content ?? [];
-      return list.map((t: any) => ({
-        orgId: String(t.id ?? t.orgId),
-        name: String(t.name ?? t.slug ?? t.id),
-      })) as OrgOpt[];
-    } catch {
-      return [];
-    }
-  }
-
-  const loadOrgs = async () => {
-    setMsg("");
-    if (!me) return;
-
-    const isSA =
-      (Array.isArray(me.roles) && me.roles.includes("SUPERADMIN")) ||
-      (Array.isArray(me.orgs) &&
-        me.orgs.some((o: any) => o.role === "SUPERADMIN"));
-
-    try {
-      if (isSA) {
-        const raw = await apiAuth("/tenant?page=0&size=1000", "GET");
+  // Unidades: solo al abrir Condóminos, una vez por visita; "Reintentar" repite solo las que fallaron.
+  const [units, setUnits] = useState<UnitsState>({});
+  const requested = useRef(new Set<string>());
+  const loadUnits = useCallback(async (ids: string[]) => {
+    ids.forEach((id) => requested.current.add(id));
+    setUnits((u) => { const n = { ...u }; ids.forEach((id) => { n[id] = undefined; }); return n; });
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const raw: any = await apiAuth(`/board/boards/${encodeURIComponent(id)}/units?includeInactive=true&size=1000`, "GET");
         const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-        const arr: OrgOpt[] = list.map((t: any) => ({
-          orgId: String(t.orgId ?? t.id),
-          name: String(t.name ?? t.slug ?? t.orgId ?? t.id),
-        }));
-        setOrgs(arr);
-        if (!orgId && arr.length) setOrgId(arr[0].orgId);
-      } else {
-        const ids = (me?.orgs ?? []).map((o: any) => String(o.orgId));
-        const enriched = await fetchTenantsByIds(ids);
-        setOrgs(enriched);
-        if (!orgId && enriched.length) setOrgId(enriched[0].orgId);
+        setUnits((u) => ({ ...u, [id]: list }));
+      } catch (e: any) {
+        console.warn("[Users] falló board units", e?.status ?? "", e?.message ?? e);
+        setUnits((u) => ({ ...u, [id]: "error" }));
       }
+    }));
+  }, []);
+  useEffect(() => {
+    if (tab !== "condominos" || !boardsSrc.data) return;
+    const missing = boardsSrc.data.map((b) => b.id).filter((id) => !requested.current.has(id));
+    if (missing.length) loadUnits(missing);
+  }, [tab, boardsSrc.data, loadUnits]);
+
+  const failedBoards = boards.filter((b) => units[b.id] === "error");
+  const unitsLoading = tab === "condominos" && (!boardsSrc.data && !boardsSrc.error || boards.some((b) => requested.current.has(b.id) && units[b.id] === undefined));
+  const unitMap = useMemo(() => {
+    const ok: Record<string, any[]> = {};
+    for (const [k, v] of Object.entries(units)) if (Array.isArray(v)) ok[k] = v;
+    return unitIndex(boards, ok);
+  }, [boards, units]);
+
+  const people = useMemo(() => toPeople(usersSrc.data ?? [], orgId, unitMap), [usersSrc.data, orgId, unitMap]);
+  const counts = tabCounts(people);
+
+  /* ---------- Filtros ---------- */
+  const [query, setQuery] = useState("");
+  const [term, setTerm] = useState("");
+  useEffect(() => { const t = setTimeout(() => setTerm(query), 200); return () => clearTimeout(t); }, [query]);
+  const [roleFilter, setRoleFilter] = useState("");
+  const [boardFilter, setBoardFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  const clearFilters = () => { setQuery(""); setTerm(""); setRoleFilter(""); setBoardFilter(""); setStatusFilter("active"); };
+  const visible = useMemo(() => filterPeople(people, { tab, search: term, role: roleFilter, board: boardFilter, status: statusFilter }),
+    [people, tab, term, roleFilter, boardFilter, statusFilter]);
+  const inTab = people.filter((p) => (tab === "staff" ? p.role !== "CONDOMINO" : p.role === "CONDOMINO"));
+
+  /* ---------- Acciones ---------- */
+  const [menu, setMenu] = useState<{ person: PersonVm; at?: { top: number; left: number } } | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const [editing, setEditing] = useState<PersonVm | null>(null);
+  const [roleOf, setRoleOf] = useState<PersonVm | null>(null);
+  const [confirm, setConfirm] = useState<{ person: PersonVm; kind: "suspend" | "archive" } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const displayName = (p: PersonVm) => p.name || p.email || "Sin nombre";
+  const canAct = (p: PersonVm) => canActOn(me, orgId, { id: p.id, role: p.role });
+
+  const menuItems = (p: PersonVm): MenuItem[] => {
+    if (!canAct(p)) return [];
+    const close = (fn: () => void) => () => { setMenu(null); fn(); };
+    const items: MenuItem[] = [{ label: "Editar datos", icon: "create-outline", testID: `user-edit-${p.id}`, onPress: close(() => setEditing(p)) }];
+    if (tab === "staff" && p.role !== "CONDOMINO" && staffOptions.length > 1) {
+      items.push({ label: "Cambiar rol", icon: "swap-horizontal-outline", testID: `user-role-${p.id}`, onPress: close(() => setRoleOf(p)) });
+    }
+    if (p.role === "CONDOMINO" && p.unit) {
+      const u = p.unit;
+      items.push({ label: "Ver su unidad", icon: "home-outline", testID: `user-unit-${p.id}`,
+        onPress: close(() => router.push({ pathname: "/(company)/board-units", params: { boardId: u.boardId, orgId, boardName: u.boardName } } as any)) });
+    }
+    if (p.status === "ACTIVE") items.push({ label: "Suspender acceso", icon: "pause-circle-outline", testID: `user-suspend-${p.id}`, onPress: close(() => setConfirm({ person: p, kind: "suspend" })) });
+    if (canReactivate(me, orgId, p.status)) items.push({ label: "Reactivar acceso", icon: "play-circle-outline", testID: `user-reactivate-${p.id}`, onPress: close(() => reactivate(p)) });
+    if (p.status !== "ARCHIVED") items.push({ label: "Desactivar acceso", icon: "close-circle-outline", tone: "danger", testID: `user-archive-${p.id}`, onPress: close(() => setConfirm({ person: p, kind: "archive" })) });
+    return items;
+  };
+
+  const setStatus = (p: PersonVm, status: UserStatus) =>
+    apiAuth(`/user/users/${encodeURIComponent(p.id)}/orgs/${encodeURIComponent(orgId)}/status`, "PATCH", { status });
+
+  const reactivate = async (p: PersonVm) => {
+    try {
+      await setStatus(p, "ACTIVE");
+      toast.show("Acceso reactivado");
+      usersSrc.reload();
     } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      console.warn("[Users] falló reactivar", e?.status ?? "", e?.message ?? e);
+      toast.show("No pudimos reactivar el acceso.", "error");
     }
   };
-  useEffect(() => {
-    loadOrgs();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me]);
 
-  /* ------- cargar usuarios ------- */
-  const loadUsers = async () => {
-    if (!orgId) return;
-    setMsg("");
-    setLoading(true);
+  const runConfirm = async () => {
+    if (!confirm || busy) return;
+    setBusy(true);
+    const { person, kind } = confirm;
     try {
-      const list: UserItem[] = await apiAuth(
-        `/user/users?orgId=${encodeURIComponent(orgId)}`,
-        "GET"
-      );
-      setUsers(Array.isArray(list) ? list : []);
+      if (kind === "suspend") await setStatus(person, "SUSPENDED");
+      else await apiAuth(`/user/users/${encodeURIComponent(person.id)}`, "DELETE");
+      setConfirm(null);
+      toast.show(kind === "suspend" ? "Acceso suspendido" : "Acceso desactivado");
+      usersSrc.reload();
     } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      console.warn("[Users] falló", kind, e?.status ?? "", e?.message ?? e);
+      toast.show(e?.status === 403 ? "No tienes permiso para cambiar el acceso de esta persona."
+        : kind === "suspend" ? "No pudimos suspender el acceso." : "No pudimos desactivar el acceso.", "error");
     } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    loadUsers();
-  }, [orgId]);
-
-  /* ------- cargar colonias (boards) y a qué unidad pertenece cada condómino ------- */
-  const loadBoardsAndUnits = async () => {
-    if (!orgId) {
-      setBoards([]);
-      setUnitByUserId({});
-      return;
-    }
-    try {
-      const rawBoards = await apiAuth(
-        `/board/boards?page=0&size=1000&orgId=${encodeURIComponent(orgId)}`,
-        "GET"
-      );
-      const boardList: { id: string; name: string }[] = (
-        Array.isArray(rawBoards) ? rawBoards : rawBoards?.content ?? []
-      ).map((b: any) => ({ id: String(b.id), name: String(b.name ?? b.id) }));
-      setBoards(boardList);
-
-      const perBoardUnits = await Promise.all(
-        boardList.map((b) =>
-          apiAuth(
-            `/board/boards/${b.id}/units?includeInactive=true&size=1000`,
-            "GET"
-          )
-            .then((raw) => (Array.isArray(raw) ? raw : raw?.content ?? []))
-            .catch(() => [])
-        )
-      );
-
-      const map: Record<
-        string,
-        { boardId: string; boardName: string; identifier: string }
-      > = {};
-      boardList.forEach((b, i) => {
-        for (const u of perBoardUnits[i] ?? []) {
-          if (u.residentUserId) {
-            map[String(u.residentUserId)] = {
-              boardId: b.id,
-              boardName: b.name,
-              identifier: String(u.identifier ?? ""),
-            };
-          }
-        }
-      });
-      setUnitByUserId(map);
-    } catch {
-      setBoards([]);
-      setUnitByUserId({});
-    }
-  };
-  useEffect(() => {
-    setBoardFilter("");
-    loadBoardsAndUnits();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId]);
-
-  // Nunca mostrar condóminos de "todas las colonias" mezclados: en cuanto se
-  // conocen las colonias del org, se deja seleccionada la primera.
-  useEffect(() => {
-    if (roleGroup !== "CONDOMINO") return;
-    const stillValid =
-      boardFilter === NO_BOARD || boards.some((b) => b.id === boardFilter);
-    if (!stillValid) setBoardFilter(boards[0]?.id ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roleGroup, boards]);
-
-  /* ------- helpers rol/estado ------- */
-  const myRoleInOrg = useMemo<Role>(
-    () => highestRoleInOrg(me, orgId),
-    [me, orgId]
-  );
-  const createRoleOptions = useMemo<Role[]>(() => {
-    const allowed = allowedRoleOptionsFor(me, orgId);
-    return roleGroup === "CONDOMINO"
-      ? allowed.filter((r) => r === "CONDOMINO")
-      : allowed.filter(isStaffRole);
-  }, [me, orgId, roleGroup]);
-  // S1-15 (decisión a): SUPERVISOR también da de alta y gestiona OPERATIVOS/CONDÓMINOS.
-  // Crear: quien tenga algún rol asignable. Editar/archivar/rol/estado: por fila,
-  // con la misma matriz que el backend (lib/rbac.canManage).
-  const canManageUsers = allowedRoleOptionsFor(me, orgId).length > 0;
-  const canManageRow = (u: UserItem): boolean =>
-    canManage(me, orgId, roleForOrg(u, orgId));
-  const roleForOrg = (u: UserItem, org: string): Role => {
-    const found = u.orgs?.find((o) => o.orgId === org)?.role;
-    const r = (Array.isArray(u.roles) && u.roles.length
-      ? u.roles[0]
-      : found) as string | undefined;
-    if (
-      r === "SUPERADMIN" ||
-      r === "ADMINISTRADOR" ||
-      r === "SUPERVISOR" ||
-      r === "OPERATIVO" ||
-      r === "CONDOMINO"
-    )
-      return r as Role;
-    return "OPERATIVO";
-  };
-  const statusForOrg = (u: UserItem, org: string): Status =>
-    (u.orgs?.find((o) => o.orgId === org)?.status as Status) ?? "ACTIVE";
-
-  /* ------- crear usuario ------- */
-  const [newUser, setNewUser] = useState<{
-    fullName: string;
-    email: string;
-    password: string;
-    role: Role;
-  }>({
-    fullName: "",
-    email: "",
-    password: "",
-    role: "OPERATIVO",
-  });
-  const [showCreate, setShowCreate] = useState(false);
-
-  useEffect(() => {
-    if (createRoleOptions.length && !createRoleOptions.includes(newUser.role)) {
-      setNewUser((u) => ({ ...u, role: createRoleOptions[0] }));
-    }
-  }, [createRoleOptions]);
-
-  const createUser = async () => {
-    try {
-      // S3-17 (D9): validación en el cliente; si se deja vacía, el sistema genera una segura.
-      if (newUser.password) {
-        const problem = passwordProblem(newUser.password, newUser.email);
-        if (problem) throw new Error(problem);
-      }
-      const body = {
-        fullName: newUser.fullName,
-        email: newUser.email.trim().toLowerCase(),
-        orgId,
-        role: newUser.role,
-        status: "ACTIVE" as Status,
-        provisionAccount: true,
-        tempPassword: newUser.password,
-      };
-      await apiAuth("/user/users", "POST", body);
-      setNewUser({
-        fullName: "",
-        email: "",
-        password: "",
-        role: createRoleOptions[0] ?? "OPERATIVO",
-      });
-      await loadUsers();
-      setShowCreate(false);
-      setMsg("Usuario creado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
+      setBusy(false);
     }
   };
 
-  /* ------- edición ------- */
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState<{
-    fullName: string;
-    email: string;
-    password?: string;
-  }>({
-    fullName: "",
-    email: "",
-    password: "",
-  });
-
-  const startEdit = (u: UserItem) => {
-    setEditingId(u.id);
-    setEditForm({
-      fullName: u.fullName ?? "",
-      email: u.email ?? "",
-      password: "",
-    });
-  };
-  const cancelEdit = () => {
-    setEditingId(null);
-    setEditForm({ fullName: "", email: "", password: "" });
+  const anchors = useRef<Record<string, View | null>>({});
+  const openMenu = (p: PersonVm) => {
+    const n = menuItems(p).length;
+    const node: any = anchors.current[p.id];
+    if (!isMobile && node?.measureInWindow) node.measureInWindow((x: number, y: number, w: number, h: number) => setMenu({ person: p, at: placeMenu({ x, y, w, h }, n) }));
+    else setMenu({ person: p });
   };
 
-  const saveEdit = async () => {
-    if (!editingId) return;
-    try {
-      const oldUser = users.find((u) => u.id === editingId);
-      const oldEmail = (oldUser?.email ?? "").toLowerCase();
-
-      const newFullName = editForm.fullName.trim();
-      const newEmail = editForm.email.trim().toLowerCase();
-      const newPassword = editForm.password?.trim();
-      // S3-17 (D9): validar ANTES de tocar el perfil, para no dejar cambios a medias.
-      if (newPassword) { const pp = passwordProblem(newPassword, newEmail || oldEmail); if (pp) throw new Error(pp); }
-
-      // 1) Actualizar perfil en user-api
-      await apiAuth(`/user/users/${editingId}`, "PUT", {
-        fullName: newFullName,
-        email: newEmail,
-      });
-
-      // 2) Email en auth-api si cambió
-      if (newEmail && newEmail !== oldEmail) {
-        await apiAuth(`/auth/users/${editingId}/email`, "PATCH", {
-          newEmail,
-        });
-      }
-
-      // 3) Password en auth-api si viene nuevo (S3-17: política D9 antes de enviar)
-      if (newPassword) {
-        const problem = passwordProblem(newPassword, newEmail || oldEmail);
-        if (problem) throw new Error(problem);
-      }
-      if (newPassword) {
-        await apiAuth(`/auth/users/${editingId}/password`, "PATCH", {
-          newPassword,
-        });
-      }
-
-      await loadUsers();
-      cancelEdit();
-      setMsg("Usuario actualizado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    }
-  };
-
-  /* ------- cambios rol/estado ------- */
-  const changeStatus = async (u: UserItem, newStatus: Status) => {
-    try {
-      await apiAuth(
-        `/user/users/${u.id}/orgs/${orgId}/status`,
-        "PATCH",
-        { status: newStatus }
-      );
-      await loadUsers();
-      setMsg("Status actualizado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    }
-  };
-  const changeRole = async (u: UserItem, newRole: Role) => {
-    try {
-      await apiAuth(
-        `/user/users/${u.id}/orgs/${orgId}/role`,
-        "PATCH",
-        { role: newRole }
-      );
-      await loadUsers();
-      setMsg("Rol actualizado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    }
-  };
-  const softDelete = async (u: UserItem) => {
-    try {
-      await apiAuth(`/user/users/${u.id}`, "DELETE");
-      await loadUsers();
-      setMsg("Usuario archivado ✅");
-    } catch (e: any) {
-      setMsg(e.message ?? String(e));
-    }
-  };
-
-  const currentBoardLabel =
-    boardFilter === NO_BOARD
-      ? "Sin colonia asignada"
-      : boards.find((b) => b.id === boardFilter)?.name;
-
-  /* ------- separación personal vs condóminos, y por colonia ------- */
-  // El personal (SUPERADMIN/ADMINISTRADOR/SUPERVISOR/OPERATIVO) y los
-  // condóminos son audiencias distintas: nunca deben listarse juntos. Y los
-  // condóminos, además, pertenecen a una colonia (board) específica: tampoco
-  // deben mezclarse entre colonias.
-  const usersInGroup = useMemo(
-    () =>
-      users.filter((u) => {
-        const role = roleForOrg(u, orgId);
-        if (roleGroup !== "CONDOMINO") return isStaffRole(role);
-        if (role !== "CONDOMINO") return false;
-        if (!boardFilter) return true;
-        const unit = unitByUserId[u.id];
-        return boardFilter === NO_BOARD ? !unit : unit?.boardId === boardFilter;
-      }),
-    [users, orgId, roleGroup, boardFilter, unitByUserId]
+  /* ---------- Celdas ---------- */
+  const nameCell = (p: PersonVm) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], width: "100%" }}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={{ width: 32, height: 32, borderRadius: radius.pill, backgroundColor: color.action.subtleBg, alignItems: "center", justifyContent: "center" }}>
+        <Text style={[type.caption, { color: color.action.primary }]}>{initials(p.name || p.email)}</Text>
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <Text numberOfLines={1} style={[type.bodyStrong, { color: p.name ? color.text.primary : color.text.muted, flexShrink: 1 }]}>{p.name || "Sin nombre"}</Text>
+          {isSelf(me, p.id) ? <Badge size="sm" label="Tú" /> : null}
+        </View>
+        {!!p.email && <Text numberOfLines={1} style={[type.caption, { color: color.text.muted }]}>{p.email}</Text>}
+      </View>
+    </View>
   );
 
-  /* ------- métricas y filtros en memoria (del grupo activo) ------- */
-  const totalUsers = usersInGroup.length;
-  const activeCount = usersInGroup.filter(
-    (u) => statusForOrg(u, orgId) === "ACTIVE"
-  ).length;
-  const suspendedCount = usersInGroup.filter(
-    (u) => statusForOrg(u, orgId) === "SUSPENDED"
-  ).length;
+  const boardsOf = (p: PersonVm): string => {
+    if (p.role === "ADMINISTRADOR" || p.role === "SUPERADMIN") return "Todos";
+    if (p.role !== "SUPERVISOR" || !boardsSrc.data) return "—";
+    const names = boards.filter((b) => b.supervisorUserId === p.id).map((b) => b.name);
+    if (!names.length) return "—";
+    return names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ");
+  };
 
-  const filteredUsers = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return usersInGroup.filter((u) => {
-      const status = statusForOrg(u, orgId);
+  const unitUnknown = failedBoards.length > 0 || !!boardsSrc.error;
+  const unitCell = (p: PersonVm) => p.unit ? (p.unit.identifier || "—")
+    : unitsLoading ? <Skeleton width={80} height={12} />
+      : unitUnknown ? "—" : <Badge size="sm" tone="warning" icon="alert-circle-outline" label="Sin unidad" />;
+  const unitText = (p: PersonVm) => p.unit ? `${p.unit.boardName} · ${p.unit.identifier || "Sin identificador"}`
+    : unitsLoading ? "Cargando unidad…" : unitUnknown ? "Unidad no disponible" : "Sin unidad";
 
-      if (statusFilter !== "ALL" && status !== statusFilter) {
-        return false;
-      }
+  const actionsCell = (p: PersonVm) => canAct(p) ? (
+    <View ref={(n) => { anchors.current[p.id] = n; }} collapsable={false}>
+      <IconButton testID={`user-menu-${p.id}`} icon="ellipsis-horizontal" accessibilityLabel={`Acciones para ${displayName(p)}`} onPress={() => openMenu(p)} />
+    </View>
+  ) : <ReadOnly />;
 
-      if (!term) return true;
+  /* ---------- Contenido ---------- */
+  const filtersBar = (
+    <View style={{ flexDirection: isMobile ? "column" : "row", gap: space[3], alignItems: isMobile ? "stretch" : "flex-end" }}>
+      <View style={{ flex: isMobile ? undefined : 2, minWidth: 0 }}>
+        <TextField label="Buscar por nombre o correo" testID="users-search" value={query} onChangeText={setQuery} autoCapitalize="none"
+          placeholder="Por ejemplo: Ana o ana@empresa.com" />
+      </View>
+      {tab === "staff" ? (
+        <View style={{ flex: isMobile ? undefined : 1, minWidth: 0 }}>
+          <Select label="Rol" testID="users-role-filter" value={roleFilter} onChange={setRoleFilter}
+            options={[{ value: "", label: "Todos los roles" }, { value: "ADMINISTRADOR", label: "Administradores" },
+              { value: "SUPERVISOR", label: "Supervisores" }, { value: "OPERATIVO", label: "Operativos" }]} />
+        </View>
+      ) : boardsSrc.data ? (
+        <View style={{ flex: isMobile ? undefined : 1, minWidth: 0 }}>
+          <Select label="Condominio" testID="users-board-filter" value={boardFilter} onChange={setBoardFilter}
+            options={[{ value: "", label: "Todos los condominios" }, ...boards.map((b) => ({ value: b.id, label: b.name })),
+              { value: NO_UNIT, label: "Sin unidad asignada" }]} />
+        </View>
+      ) : null}
+      <View style={{ flex: isMobile ? undefined : 1, minWidth: 0 }}>
+        <Select label="Estado" testID="users-status-filter" value={statusFilter} onChange={(v) => setStatusFilter(v as StatusFilter)} options={STATUS_OPTIONS} />
+      </View>
+    </View>
+  );
 
-      const name = (u.fullName ?? "").toLowerCase();
-      const email = (u.email ?? "").toLowerCase();
+  const table = () => {
+    if (inTab.length === 0) {
+      return tab === "staff" ? (
+        <EmptyState testID="users-empty" icon="people-outline" title="Aún no invitas a tu equipo"
+          description="Invita a supervisores y operativos para repartir el trabajo de tus condominios."
+          action={staffOptions.length ? { label: "Invitar persona", onPress: () => setInviting(true) } : undefined} />
+      ) : (
+        <EmptyState testID="users-empty" icon="home-outline" title="Aún no hay condóminos con acceso"
+          description="Crea su acceso desde la unidad de cada condominio."
+          action={{ label: "Ir a Condominios", onPress: () => router.push("/(company)/boards") }} />
+      );
+    }
+    if (visible.length === 0) {
+      return <EmptyState testID="users-empty-filter" compact icon="search-outline" title="Nadie coincide con estos filtros."
+        action={{ label: "Limpiar filtros", onPress: clearFilters }} />;
+    }
+    const columns = tab === "staff" ? [
+      { key: "name", header: "Nombre", flex: 2.2, render: nameCell },
+      { key: "role", header: "Rol", flex: 1.2, render: (p: PersonVm) => <RoleBadge role={p.role} /> },
+      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge status={p.status} /> },
+      { key: "boards", header: "Condominios", flex: 1.6, render: (p: PersonVm) => (
+        <Text numberOfLines={2} style={[type.body, { color: boardsOf(p) === "—" ? color.text.muted : color.text.primary }]}>{boardsOf(p)}</Text>
+      ) },
+      { key: "actions", header: "Acciones", flex: 0.9, align: "right" as const, render: actionsCell },
+    ] : [
+      { key: "name", header: "Nombre", flex: 2.2, render: nameCell },
+      { key: "board", header: "Condominio", flex: 1.4, render: (p: PersonVm) => (
+        <Text numberOfLines={1} style={[type.body, { color: p.unit ? color.text.primary : color.text.muted }]}>{p.unit?.boardName ?? "—"}</Text>
+      ) },
+      { key: "unit", header: "Unidad", flex: 1.1, render: unitCell },
+      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge status={p.status} /> },
+      { key: "actions", header: "Acciones", flex: 0.9, align: "right" as const, render: actionsCell },
+    ];
+    return (
+      <DataTable testID="users-table" accessibilityLabel="Usuarios" rows={visible} rowKey={(p) => p.id} columns={columns}
+        mobileRow={(p) => ({
+          title: `${p.name || "Sin nombre"}${isSelf(me, p.id) ? " · Tú" : ""}`,
+          subtitle: tab === "staff" ? `${roleLabel(p.role)}${p.email ? ` · ${p.email}` : ""}` : unitText(p),
+          trailing: <StatusBadge status={p.status} />,
+          trailingSub: canAct(p) ? undefined : <ReadOnly />,
+          onPress: canAct(p) ? () => openMenu(p) : undefined,
+        })} />
+    );
+  };
 
+  const content = () => {
+    if (usersSrc.error && !usersSrc.data) {
       return (
-        name.includes(term) ||
-        email.includes(term)
+        <Card>
+          {usersSrc.error === "forbidden"
+            ? <ErrorState testID="users-error" message="No tienes acceso a esta sección." description="Si necesitas verla, pídelo al administrador de tu empresa." />
+            : <ErrorState testID="users-error" message="No pudimos cargar los usuarios." onRetry={usersSrc.reload} />}
+        </Card>
       );
-    });
-  }, [usersInGroup, orgId, search, statusFilter]);
+    }
+    if (!usersSrc.data) return <Card padding="none"><LoadingState testID="users-loading" variant="list" rows={6} /></Card>;
+    return (
+      <View style={{ gap: space[4] }}>
+        <Tabs<Tab> value={tab} onChange={(v) => { setRoleFilter(""); setBoardFilter(""); router.setParams({ tab: v } as any); }}
+          items={[
+            { value: "staff", label: "Personal", count: counts.staff, testID: "users-tab-staff" },
+            { value: "condominos", label: "Condóminos", count: counts.condominos, testID: "users-tab-condominos" },
+          ]} />
+        {tab === "condominos" ? (
+          <Banner testID="users-condominos-hint" tone="info"
+            message="Los accesos de condóminos se crean desde la unidad, para que queden ligados a su casa o departamento."
+            action={{ label: "Ir a Condominios", onPress: () => router.push("/(company)/boards") }} />
+        ) : null}
+        {tab === "condominos" && failedBoards.length > 0 ? (
+          <Banner testID="users-units-error" tone="warning"
+            message={`No pudimos cargar las unidades de ${failedBoards.map((b) => b.name).join(", ")}.`}
+            action={{ label: "Reintentar", onPress: () => loadUnits(failedBoards.map((b) => b.id)) }} />
+        ) : null}
+        {filtersBar}
+        <Card padding="none">{table()}</Card>
+      </View>
+    );
+  };
 
-  /* ------- estilos ------- */
-  const cardBase = {
-    borderWidth: 1,
-    borderColor: ui.border,
-    borderRadius: 16,
-    backgroundColor: ui.card,
-    padding: 14,
-    ...(Platform.OS === "web"
-      ? {
-          boxShadow: "0 4px 14px rgba(21,19,31,0.06)",
-        }
-      : {
-          shadowColor: "#000",
-          shadowOpacity: 0.35,
-          shadowRadius: 12,
-          elevation: 4,
-        }),
-  } as const;
+  const subtitle = tab === "staff" ? "Quién trabaja contigo y qué puede hacer en condomina."
+    : isSupervisor ? "Residentes de los condominios que supervisas." : "Residentes con acceso al portal, por condominio.";
+  const inviteAction = tab === "staff" && staffOptions.length > 0 && usersSrc.data
+    ? <Button testID="users-invite" label="Invitar persona" icon="add" onPress={() => setInviting(true)} /> : null;
 
-  const input = {
-    borderWidth: 1,
-    borderColor: ui.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: Platform.OS === "android" ? 8 : 11,
-    minHeight: 44,
-    fontSize: 14,
-    backgroundColor: ui.bgSoft,
-    color: ui.text,
-  } as const;
-
-  /* ------- grid ------- */
-  const cardWidth = useMemo(() => {
-    if (numColumns === 1) return maxW - 32;
-    const totalGutters = gutter * (numColumns - 1);
-    return (maxW - 32 - totalGutters) / numColumns;
-  }, [maxW, numColumns, gutter]);
+  const confirmCopy = confirm?.kind === "suspend" ? {
+    title: `¿Suspender el acceso de ${displayName(confirm.person)}?`,
+    body: "Su sesión se cerrará y no podrá entrar hasta que reactives su acceso. Su historial se conserva.",
+    cta: "Suspender", testID: "user-suspend-dialog",
+  } : {
+    title: confirm ? `¿Desactivar el acceso de ${displayName(confirm.person)}?` : "",
+    body: "Dejará de aparecer en las listas y no podrá entrar. Su historial se conserva; para devolverle el acceso, pídelo a soporte de condomina.",
+    cta: "Desactivar", testID: "user-archive-dialog",
+  };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: ui.bg }}>
-      <View style={{ flex: 1, alignItems: "center", backgroundColor: ui.bg }}>
-        <View style={{ width: maxW, flex: 1 }}>
+    <Screen testID="users">
+      <Head><title>Usuarios · condomina</title></Head>
+      <PageHeader title="Usuarios" subtitle={subtitle} actions={inviteAction} />
+      {content()}
 
-          {/* Lista */}
-          <FlatList
-            data={filteredUsers}
-            keyExtractor={(u) => u.id}
-            numColumns={numColumns}
-            columnWrapperStyle={numColumns > 1 ? { gap: gutter } : undefined}
-            contentContainerStyle={{
-              padding: 16,
-              paddingBottom: 80,
-              gap: 12,
-              backgroundColor: ui.bg,
-            }}
-            refreshing={loading}
-            onRefresh={loadUsers}
-            ListHeaderComponent={
-              <View style={{ gap: 12 }}>
-              {/* Sub header con métricas y filtros */}
-              <View
-                style={{
-                  paddingHorizontal: 16,
-                  paddingVertical: 10,
-                  borderBottomWidth: 1,
-                  borderColor: ui.border,
-                  backgroundColor: ui.bgSoft,
-                  gap: 10,
-                }}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 8,
-                  }}
-                >
-                  <View>
-                    <Text
-                      style={{
-                        fontSize: 18,
-                        fontWeight: "800",
-                        color: ui.text,
-                      }}
-                    >
-                      {roleGroup === "CONDOMINO" ? "Condóminos" : "Usuarios de la empresa"}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: ui.textMuted }}>
-                      {roleGroup === "CONDOMINO"
-                        ? "Cuentas de acceso de los residentes/propietarios de una unidad."
-                        : "Administra accesos y permisos del personal (administradores, supervisores y operativos)."}
-                    </Text>
-                  </View>
-                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                    <Select
-                      value={orgId as any}
-                      onChange={(v) => setOrgId(String(v))}
-                      options={orgs.map((t) => ({
-                        label: t.name,
-                        value: t.orgId as any,
-                      }))}
-                      minWidth={200}
-                      testID="org-select"
-                    />
-                  </View>
-                </View>
+      <Menu visible={!!menu} onClose={() => setMenu(null)} testID="user-menu-sheet"
+        items={menu ? menuItems(menu.person) : []} anchor={isMobile ? "sheet" : "top-right"} at={isMobile ? undefined : menu?.at}
+        header={menu ? (
+          <View style={{ gap: 2, maxWidth: MENU_WIDTH }}>
+            <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{displayName(menu.person)}</Text>
+            {!!menu.person.email && <Text numberOfLines={1} style={[type.caption, { color: color.text.muted }]}>{menu.person.email}</Text>}
+            <Text style={[type.caption, { color: color.text.muted }]}>{roleLabel(menu.person.role)}</Text>
+          </View>
+        ) : undefined} />
 
-                {/* Personal vs Condóminos: audiencias distintas, nunca mezcladas */}
-                <View
-                  style={{
-                    flexDirection: "row",
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    borderColor: ui.border,
-                    overflow: "hidden",
-                    alignSelf: "flex-start",
-                  }}
-                >
-                  {(
-                    [
-                      { key: "STAFF" as RoleGroup, label: "Personal (empresa)" },
-                      { key: "CONDOMINO" as RoleGroup, label: "Condóminos" },
-                    ]
-                  ).map(({ key, label }) => {
-                    const isActive = roleGroup === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        onPress={() => {
-                          setRoleGroup(key);
-                          setStatusFilter("ALL");
-                          setSearch("");
-                          setShowCreate(false);
-                        }}
-                        style={({ pressed }) => ({
-                          paddingVertical: 9,
-                          paddingHorizontal: 16,
-                          backgroundColor: isActive ? ui.primary : ui.bgSoft,
-                          opacity: pressed ? 0.85 : 1,
-                        })}
-                      >
-                        <Text
-                          style={{
-                            color: isActive ? "#FFFFFF" : ui.textMuted,
-                            fontSize: 12,
-                            fontWeight: "700",
-                          }}
-                        >
-                          {label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                {/* Colonia: los condóminos siempre se ven de una colonia a la vez, nunca mezclados */}
-                {roleGroup === "CONDOMINO" && (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Text style={{ fontSize: 12, color: ui.textMuted, fontWeight: "600" }}>
-                      Colonia:
-                    </Text>
-                    {boards.length === 0 ? (
-                      <Text style={{ fontSize: 12, color: ui.textMuted }}>
-                        Esta empresa todavía no tiene colonias registradas.
-                      </Text>
-                    ) : (
-                      <Select
-                        value={boardFilter || boards[0]?.id || ""}
-                        onChange={(v) => setBoardFilter(v)}
-                        options={[
-                          ...boards.map((b) => ({ label: b.name, value: b.id })),
-                          { label: "Sin colonia asignada", value: NO_BOARD },
-                        ]}
-                        minWidth={200}
-                      />
-                    )}
-                  </View>
-                )}
-
-                {/* Métricas */}
-                <View
-                  style={{
-                    flexDirection: "row",
-                    gap: 10,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <MetricCard label="Total usuarios" value={totalUsers} />
-                  <MetricCard label="Activos" value={activeCount} />
-                  <MetricCard label="Suspendidos" value={suspendedCount} />
-                </View>
-
-                {/* Buscador + filtro de estado + crear */}
-                <View
-                  style={{
-                    flexDirection: isPhone ? "column" : "row",
-                    gap: 10,
-                    alignItems: "center",
-                  }}
-                >
-                  <View style={{ flex: 1 }}>
-                    <TextInput
-                      placeholder="Buscar por nombre o email..."
-                      placeholderTextColor={ui.textMuted}
-                      value={search}
-                      onChangeText={setSearch}
-                      style={input}
-                    />
-                  </View>
-
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      gap: 8,
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    {/* Segmented control de estado */}
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        borderRadius: 999,
-                        borderWidth: 1,
-                        borderColor: ui.border,
-                        overflow: "hidden",
-                      }}
-                    >
-                      {(["ALL", "ACTIVE", "SUSPENDED"] as StatusFilter[]).map(
-                        (key) => {
-                          const isActive = statusFilter === key;
-                          const labels: Record<StatusFilter, string> = {
-                            ALL: "Todos",
-                            ACTIVE: "Activos",
-                            SUSPENDED: "Suspendidos",
-                            ARCHIVED: "Archivados",
-                          };
-                          return (
-                            <Pressable
-                              key={key}
-                              onPress={() => setStatusFilter(key)}
-                              style={({ pressed }) => ({
-                                paddingVertical: 7,
-                                paddingHorizontal: 12,
-                                backgroundColor: isActive
-                                  ? ui.primarySoft
-                                  : ui.bgSoft,
-                                opacity: pressed ? 0.8 : 1,
-                              })}
-                            >
-                              <Text
-                                style={{
-                                  color: isActive ? ui.primary : ui.textMuted,
-                                  fontSize: 11,
-                                  fontWeight: "700",
-                                }}
-                              >
-                                {labels[key]}
-                              </Text>
-                            </Pressable>
-                          );
-                        }
-                      )}
-                    </View>
-
-                    {canManageUsers && (
-                      <PillButton
-                        label={showCreate ? "Ocultar" : "Crear usuario"}
-                        tone={showCreate ? "secondary" : "primary"}
-                        size="sm"
-                        onPress={() => setShowCreate((v) => !v)}
-                      />
-                    )}
-                  </View>
-                </View>
-              </View>
-                {!!msg && (
-                  <View
-                    style={{
-                      padding: 10,
-                      borderRadius: 12,
-                      backgroundColor: msg.includes("✅")
-                        ? "rgba(37,99,235,0.16)"
-                        : "rgba(248,113,113,0.12)",
-                      borderWidth: 1,
-                      borderColor: msg.includes("✅")
-                        ? "#2563EB"
-                        : "#F87171",
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: msg.includes("✅") ? "#1D4ED8" : "#B91C1C",
-                      }}
-                    >
-                      {msg}
-                    </Text>
-                  </View>
-                )}
-
-                {/* Crear usuario */}
-                {showCreate && (
-                  <View style={[cardBase, { gap: 10 }]}>
-                    <Text
-                      style={{
-                        fontWeight: "800",
-                        fontSize: 16,
-                        color: ui.text,
-                      }}
-                    >
-                      {roleGroup === "CONDOMINO" ? "Crear condómino" : "Crear nuevo usuario"}
-                    </Text>
-                    {roleGroup === "CONDOMINO" && (
-                      <Text style={{ color: ui.textMuted, fontSize: 11 }}>
-                        Recomendado: crea el acceso del condómino directamente
-                        desde Condominios → Unidades, ahí queda enlazado a su
-                        casa/depto. Aquí solo se crea la cuenta, sin unidad
-                        asignada.
-                      </Text>
-                    )}
-                    <TextInput
-                      placeholder="Nombre"
-                      placeholderTextColor={ui.textMuted}
-                      value={newUser.fullName}
-                      onChangeText={(v) =>
-                        setNewUser((u) => ({ ...u, fullName: v }))
-                      }
-                      style={input}
-                    />
-                    <TextInput
-                      placeholder="Email"
-                      placeholderTextColor={ui.textMuted}
-                      value={newUser.email}
-                      onChangeText={(v) =>
-                        setNewUser((u) => ({ ...u, email: v }))
-                      }
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      keyboardType="email-address"
-                      style={input}
-                    />
-                    <TextInput
-                      placeholder="Password temporal"
-                      placeholderTextColor={ui.textMuted}
-                      value={newUser.password}
-                      onChangeText={(v) =>
-                        setNewUser((u) => ({ ...u, password: v }))
-                      }
-                      secureTextEntry
-                      style={input}
-                    />
-                    <Select
-                      value={newUser.role}
-                      onChange={(v) =>
-                        setNewUser((u) => ({ ...u, role: v }))
-                      }
-                      options={createRoleOptions.map((r) => ({
-                        label: r,
-                        value: r,
-                      }))}
-                      minWidth={200}
-                    />
-                    <PillButton
-                      label="Crear usuario"
-                      onPress={createUser}
-                      disabled={
-                        !orgId ||
-                        !newUser.email ||
-                        !newUser.password ||
-                        !newUser.fullName
-                      }
-                    />
-                  </View>
-                )}
-
-                {/* Encabezado listado */}
-                <View
-                  style={[
-                    cardBase,
-                    {
-                      padding: 12,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                    },
-                  ]}
-                >
-                  <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={{ fontWeight: "800", color: ui.text }}>
-                      {roleGroup === "CONDOMINO" ? "Condóminos de" : "Personal de"}{" "}
-                      {orgs.find((o) => o.orgId === orgId)?.name ||
-                        orgId ||
-                        "..."}
-                      {roleGroup === "CONDOMINO" && currentBoardLabel
-                        ? ` · ${currentBoardLabel}`
-                        : ""}
-                    </Text>
-                    <Text
-                      style={{
-                        color: ui.textMuted,
-                        fontSize: 11,
-                        marginTop: 2,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {filteredUsers.length} resultado
-                      {filteredUsers.length === 1 ? "" : "s"}
-                      {search.trim()
-                        ? ` para "${search.trim()}"`
-                        : ""}
-                    </Text>
-                  </View>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      gap: 8,
-                      alignItems: "center",
-                    }}
-                  >
-                    {loading && <ActivityIndicator color={ui.primary} />}
-                    <Chip label={`Mi rol: ${myRoleInOrg}`} />
-                  </View>
-                </View>
-              </View>
-            }
-            ListEmptyComponent={
-              !loading && (
-                <View
-                  style={{
-                    alignItems: "center",
-                    paddingVertical: 40,
-                    gap: 8,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: ui.text,
-                      fontSize: 15,
-                      fontWeight: "700",
-                    }}
-                  >
-                    No se encontraron usuarios
-                  </Text>
-                  <Text
-                    style={{
-                      color: ui.textMuted,
-                      fontSize: 12,
-                      textAlign: "center",
-                      maxWidth: 260,
-                    }}
-                  >
-                    Ajusta el filtro de estado, limpia el buscador o crea
-                    un nuevo usuario.
-                  </Text>
-                </View>
-              )
-            }
-            renderItem={({ item: u }) => {
-              const isEditing = editingId === u.id;
-              const role = roleForOrg(u, orgId);
-              const status = statusForOrg(u, orgId);
-
-              return (
-                <View style={[cardBase, { width: cardWidth }]}>
-                  {!isEditing ? (
-                    <>
-                      <View
-                        style={{
-                          gap: 2,
-                          marginBottom: 8,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontWeight: "800",
-                            fontSize: 15,
-                            color: ui.text,
-                          }}
-                          numberOfLines={1}
-                        >
-                          {u.fullName || u.email}
-                        </Text>
-                        <Text
-                          style={{ color: ui.textMuted, fontSize: 12 }}
-                          numberOfLines={1}
-                        >
-                          {u.email}
-                        </Text>
-                        {roleGroup === "CONDOMINO" && (
-                          <Text
-                            style={{ color: ui.primary, fontSize: 11, fontWeight: "600" }}
-                            numberOfLines={1}
-                          >
-                            {unitByUserId[u.id]
-                              ? `${unitByUserId[u.id].boardName} · ${unitByUserId[u.id].identifier}`
-                              : "Sin unidad asignada"}
-                          </Text>
-                        )}
-                      </View>
-
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          gap: 8,
-                          alignItems: "center",
-                          marginBottom: 8,
-                        }}
-                      >
-                        <RoleBadge role={role} />
-                        <StatusBadge status={status} />
-                      </View>
-
-                      {/* Rol */}
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          gap: 8,
-                          alignItems: "center",
-                          marginBottom: 6,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontWeight: "600",
-                            color: ui.text,
-                            fontSize: 12,
-                          }}
-                        >
-                          Rol:
-                        </Text>
-                        <Select
-                          value={role}
-                          onChange={(v) => changeRole(u, v as Role)}
-                          options={createRoleOptions.map((r) => ({
-                            label: r,
-                            value: r,
-                          }))}
-                          minWidth={200}
-                          disabled={!canManageRow(u)}
-                        />
-                      </View>
-
-                      {/* Status */}
-                      {status !== "ARCHIVED" && (
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            gap: 8,
-                            alignItems: "center",
-                            marginBottom: 10,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontWeight: "600",
-                              color: ui.text,
-                              fontSize: 12,
-                            }}
-                          >
-                            Status:
-                          </Text>
-                          <Select
-                            value={status}
-                            onChange={(v) => changeStatus(u, v as Status)}
-                            options={STATUS_OPTS.map((s) => ({
-                              label: s,
-                              value: s,
-                            }))}
-                            minWidth={200}
-                            disabled={!canManageRow(u)}
-                          />
-                        </View>
-                      )}
-
-                      {canManageRow(u) && (
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            gap: 8,
-                            justifyContent: "flex-start",
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <PillButton
-                            label="Editar"
-                            tone="secondary"
-                            size="sm"
-                            onPress={() => startEdit(u)}
-                          />
-                          <PillButton
-                            label="Archivar"
-                            tone="danger"
-                            size="sm"
-                            onPress={() => softDelete(u)}
-                          />
-                        </View>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <Text
-                        style={{
-                          fontWeight: "800",
-                          color: ui.text,
-                          marginBottom: 8,
-                        }}
-                      >
-                        Editar usuario
-                      </Text>
-                      <TextInput
-                        placeholder="Nombre"
-                        placeholderTextColor={ui.textMuted}
-                        value={editForm.fullName}
-                        onChangeText={(v) =>
-                          setEditForm((f) => ({ ...f, fullName: v }))
-                        }
-                        style={[input, { marginBottom: 6 }]}
-                      />
-                      <TextInput
-                        placeholder="Email"
-                        placeholderTextColor={ui.textMuted}
-                        value={editForm.email}
-                        onChangeText={(v) =>
-                          setEditForm((f) => ({ ...f, email: v }))
-                        }
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        keyboardType="email-address"
-                        style={[input, { marginBottom: 6 }]}
-                      />
-                      <TextInput
-                        placeholder="Password (opcional)"
-                        placeholderTextColor={ui.textMuted}
-                        value={editForm.password}
-                        onChangeText={(v) =>
-                          setEditForm((f) => ({ ...f, password: v }))
-                        }
-                        secureTextEntry
-                        style={[input, { marginBottom: 10 }]}
-                      />
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          gap: 8,
-                          justifyContent: "flex-start",
-                        }}
-                      >
-                        <PillButton
-                          label="Guardar"
-                          size="sm"
-                          onPress={saveEdit}
-                        />
-                        <PillButton
-                          label="Cancelar"
-                          tone="secondary"
-                          size="sm"
-                          onPress={cancelEdit}
-                        />
-                      </View>
-                    </>
-                  )}
-                </View>
-              );
-            }}
-            ListFooterComponent={<View style={{ height: 40 }} />}
-          />
-        </View>
-      </View>
-    </SafeAreaView>
+      <InviteDialog visible={inviting} orgId={orgId} roles={staffOptions} people={people} onClose={() => setInviting(false)}
+        onInvited={(name) => { setInviting(false); toast.show(`${name} ya tiene acceso`); usersSrc.reload(); }} />
+      <EditPersonDialog person={editing} people={people} onClose={() => setEditing(null)}
+        onSaved={() => { setEditing(null); toast.show("Cambios guardados"); usersSrc.reload(); }} onPartial={() => usersSrc.reload()} />
+      <RoleDialog person={roleOf ? { id: roleOf.id, name: displayName(roleOf), role: roleOf.role } : null} orgId={orgId} roles={staffOptions}
+        onClose={() => setRoleOf(null)}
+        onChanged={(r) => { setRoleOf(null); toast.show(`Ahora es ${roleLabel(r)}`); usersSrc.reload(); }} />
+      <Dialog visible={!!confirm} destructive testID={confirmCopy.testID} title={confirmCopy.title} onClose={() => setConfirm(null)}
+        primary={{ label: confirmCopy.cta, onPress: runConfirm, loading: busy, testID: `${confirmCopy.testID}-confirm` }}
+        secondary={{ label: "Cancelar", onPress: () => setConfirm(null), testID: `${confirmCopy.testID}-cancel` }}>
+        {confirmCopy.body}
+      </Dialog>
+    </Screen>
   );
 }
