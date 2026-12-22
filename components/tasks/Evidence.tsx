@@ -274,6 +274,8 @@ export function EvidenceGallery({ items, loading, error, onRetry, canUpload, pen
     } catch (e) {
       console.error("No se pudo mover la evidencia", e);
       actions.setItems((xs) => xs.map((x) => (x.id === a.id ? { ...x, phase: from } : x)));
+      // S9-02 (ARQ-58 / S8-REV-08): el visor abierto también vuelve a la fase anterior
+      setViewer((v) => (v ? { ...v, list: v.list.map((x) => (x.id === a.id ? { ...x, phase: from } : x)) } : v));
       toast.show("No pudimos mover la evidencia.", "error");
     }
   }, [actions, toast]);

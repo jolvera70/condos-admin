@@ -149,6 +149,36 @@ test("S8-03 (4): Descargar PDF va con Authorization y baja un blob; sin enlaces 
   expect(hrefs.filter((h) => /token|jwt|minio|X-Amz/i.test(h))).toEqual([]);
 });
 
+test("S9-02 (ARQ-54/57/58): 429 del PDF con mensaje claro; una sola petición por foto; Pendientes = sin iniciar", async ({ page }) => {
+  const fileHits: Record<string, number> = {};
+  const logs: string[] = [];
+  page.on("console", (m) => logs.push(m.text()));
+  const a = api((route) => route.fulfill({ json: report({
+    pending: [
+      { id: "t1", title: "Reparar fuga en la cisterna", status: "IN_PROGRESS", assigneeName: null, dueDate: "2026-12-12", overdue: true, daysOverdue: 6 },
+      { id: "t4", title: "Revisar bomba de la alberca", status: "OPEN", assigneeName: null, dueDate: null, overdue: false, daysOverdue: 0 },
+    ],
+  }) }), {
+    "GET /board/boards/*/work-report/pdf": (route) => route.fulfill({ status: 429, json: { code: "REPORT_BUSY", status: 429 } }),
+    "GET /files/orgs/*/boards/*/task-attachment/*": (route) => {
+      const k = new URL(route.request().url()).pathname;
+      fileHits[k] = (fileHits[k] ?? 0) + 1;
+      return file(route);
+    },
+  });
+  await open(page, a.map);
+  await expect(page.getByTestId("report-task-t3")).toBeVisible();
+  // ARQ-58: la en curso vencida no se cuenta en el pie del KPI de pendientes sin iniciar
+  await expect(page.getByTestId("report-kpi-pending")).toContainText("Ninguna vencida");
+  await page.getByTestId("report-pdf").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Ya se están generando otros reportes de tu empresa");
+  await expect(page.getByTestId("report-pdf")).toBeEnabled();
+  // ARQ-57: pulsar "Descargar PDF" re-renderiza la pantalla y no vuelve a pedir las fotos; nada de URLs en consola
+  expect(Object.keys(fileHits).length).toBeGreaterThan(0);
+  expect(Object.values(fileHits).every((n) => n === 1)).toBe(true);
+  expect(logs.filter((l) => /\/files\/|orgs\/[0-9a-f]{24}/.test(l))).toEqual([]);
+});
+
 test("S8-03 (5): D-6 error con Reintentar, 403 sin Reintentar y vacío", async ({ page }) => {
   let fail = true;
   const a = api((route) => (fail ? route.fulfill({ status: 500, json: {} }) : route.fulfill({ json: report() })));
