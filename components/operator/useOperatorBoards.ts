@@ -57,9 +57,10 @@ export function useOperatorBoards(enabled = true): OperatorBoards {
 
   useEffect(() => {
     if (!enabled || !ready || !boardId) return;
+    // Solo se recuerda: la URL cambia cuando el operativo elige otro condominio (setBoardId). Escribir ?boardId en la
+    // carga inicial volvía a montar la pantalla y cerraba un Dialog recién abierto.
     if (remembered !== boardId) remember(boardId);
-    if (urlId !== boardId) router.setParams({ boardId } as any);
-  }, [ready, boardId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, ready, boardId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setBoardId = useCallback((id: string) => {
     remember(id);

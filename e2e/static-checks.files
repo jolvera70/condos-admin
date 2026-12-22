@@ -61,3 +61,10 @@ theme/components/DataDisplay.tsx
 theme/components/Feedback.tsx
 app/(operator)/pagos.tsx
 lib/charges.ts
+components/expenses/ExpensesView.tsx
+components/expenses/ExpenseFormDialog.tsx
+components/boards/RowMenu.tsx
+components/boards/ScopedScreen.tsx
+lib/expenses.ts
+app/(operator)/egresos.tsx
+app/(company)/board-expenses.tsx
