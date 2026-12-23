@@ -89,6 +89,8 @@ export async function api(
   if (res.status === 204) return null;
 
   const ct = res.headers.get("content-type") || "";
+  // S12-02: 202 sin cuerpo (p. ej. POST /auth/password/forgot) = aceptado, nada que leer.
+  if (res.status === 202 && !ct.includes("application/json")) return null;
   if (!ct.includes("application/json")) {
     const txt = await res.text().catch(() => "");
     throw new Error(
