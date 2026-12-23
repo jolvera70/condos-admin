@@ -99,3 +99,21 @@ export function rejectionText(p: Pick<PaymentDto, "reconciliationStatus" | "reje
   const r = p.reconciliationStatus === "REJECTED" ? (p.rejectionReason ?? "").trim() : "";
   return r ? `Motivo: ${r}` : null;
 }
+
+/* ---------------- UI-CONDOMINO CO-4: cobranza del condominio para el condómino ---------------- */
+
+/** Respuesta de GET /billing/stats/collection-by-board/mine. */
+export type BoardCollection = { boardId?: string; billed?: number | string | null; collected?: number | string | null; percentage?: number | null };
+
+/** Últimos `n` meses ("yyyy-MM"), el mes en curso en CDMX primero. */
+export function lastPeriods(now: Date = new Date(), n = 12): string[] {
+  const cur = currentPeriod(now);
+  return Array.from({ length: n }, (_, i) => shiftPeriod(cur, -i));
+}
+
+/** % de cobranza: el del servidor o, si no viene, cobrado / facturado (0 si no hay nada facturado). */
+export function collectionPercent(c: BoardCollection): number {
+  if (typeof c.percentage === "number" && Number.isFinite(c.percentage)) return c.percentage;
+  const billed = toNumber(c.billed);
+  return billed > 0 ? (toNumber(c.collected) / billed) * 100 : 0;
+}

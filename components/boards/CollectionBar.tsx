@@ -4,7 +4,7 @@ import React from "react";
 import { Text, View } from "react-native";
 import { color, radius, space, type } from "@/theme";
 
-export function CollectionBar({ value, name }: { value: number; name: string }) {
+export function CollectionBar({ value, name, showLabel = true }: { value: number; name: string; showLabel?: boolean }) {
   const pct = Math.max(0, Math.min(100, value));
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], width: "100%" }}>
@@ -13,7 +13,7 @@ export function CollectionBar({ value, name }: { value: number; name: string }) 
         style={{ flex: 1, height: 8, borderRadius: radius.pill, backgroundColor: color.bg.sunken, overflow: "hidden" }}>
         <View style={{ width: `${pct}%`, height: "100%", backgroundColor: color.action.primary }} />
       </View>
-      <Text style={[type.caption, { color: color.text.secondary, minWidth: 44, textAlign: "right", fontVariant: ["tabular-nums"] }]}>{`${Math.round(pct)} %`}</Text>
+      {showLabel && <Text style={[type.caption, { color: color.text.secondary, minWidth: 44, textAlign: "right", fontVariant: ["tabular-nums"] }]}>{`${Math.round(pct)} %`}</Text>}
     </View>
   );
 }

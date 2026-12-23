@@ -47,3 +47,52 @@ describe("formulario del área", () => {
     expect(amenityRules({ id: "b" })[0].label).toBe("Sin horario definido");
   });
 });
+
+/* UI-CONDOMINO CO-2: reservar como condómino. */
+import { dayLabel, maxBookingDate, reservationProblems, reservationSaveError, slotEnd, splitMyReservations, timeRangeLabel } from "../amenities";
+
+describe("CO-2 reservar", () => {
+  const today = todayCdmx(new Date("2026-12-23T03:00:00Z")); // 22 dic 2026 21:00 CDMX
+  it("mínimo hoy en CDMX y máximo según la anticipación", () => {
+    expect(today).toBe("2026-12-22");
+    expect(maxBookingDate(today, 30)).toBe("2027-01-21");
+    expect(maxBookingDate(today, null)).toBeUndefined();
+  });
+  it("horario, fecha larga y rango", () => {
+    expect(slotEnd("10:00", 60)).toBe("11:00");
+    expect(slotEnd("23:30", 60)).toBe("24:00");
+    expect(slotEnd("10:00", null)).toBeNull();
+    expect(dayLabel("2026-12-28")).toBe("lun 28 dic 2026");
+    expect(dayLabel("x")).toBe("—");
+    expect(timeRangeLabel("10:00", "11:00")).toBe("10:00–11:00");
+    expect(timeRangeLabel(null, null)).toBe("Todo el día");
+  });
+  it("validación del Dialog", () => {
+    const a = { advanceBookingDays: 30, maxPeoplePerReservation: 10 };
+    const ok = { date: "2026-12-22", startTime: "10:00", people: "4", note: "" };
+    expect(reservationProblems(ok, a, today, ["10:00"])).toEqual({});
+    expect(reservationProblems({ ...ok, date: "2026-12-21" }, a, today, []).date).toBe("Elige una fecha de hoy en adelante.");
+    expect(reservationProblems({ ...ok, date: "2027-01-22" }, a, today, []).date).toBe("Solo puedes reservar con hasta 30 días de anticipación.");
+    expect(reservationProblems({ ...ok, startTime: "" }, a, today, ["10:00"]).startTime).toBe("Elige un horario.");
+    expect(reservationProblems({ ...ok, startTime: "" }, a, today, []).startTime).toBeUndefined();
+    expect(reservationProblems({ ...ok, people: "11" }, a, today, []).people).toBe("El máximo es 10 personas.");
+    expect(reservationProblems({ ...ok, people: "0" }, a, today, []).people).toMatch(/1 o más/);
+    expect(reservationProblems({ ...ok, note: "x".repeat(201) }, a, today, []).note).toBe("Máximo 200 caracteres.");
+  });
+  it("mis reservas de una sola unidad: próximas y anteriores/canceladas", () => {
+    const list = [
+      { id: "r1", unitId: "u1", date: "2026-12-28", startTime: "10:00", status: "CONFIRMED" },
+      { id: "r0", unitId: "u1", date: "2026-12-22", startTime: "18:00", status: "CONFIRMED" },
+      { id: "r2", unitId: "u1", date: "2026-12-10", status: "CONFIRMED" },
+      { id: "r3", unitId: "u1", date: "2026-12-30", status: "CANCELLED" },
+      { id: "r9", unitId: "u2", date: "2026-12-29", status: "CONFIRMED" },
+    ];
+    const s = splitMyReservations(list, "u1", today);
+    expect(s.upcoming.map((r) => r.id)).toEqual(["r0", "r1"]);
+    expect(s.past.map((r) => r.id)).toEqual(["r3", "r2"]);
+  });
+  it("errores propios", () => {
+    expect(reservationSaveError(409)).toMatch(/ya no está disponible/);
+    expect(reservationSaveError(500)).toMatch(/No pudimos guardar/);
+  });
+});

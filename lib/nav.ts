@@ -24,6 +24,24 @@ export const OPERATOR_NAV: NavItem[] = [
   { label: "Reservas", route: "/(operator)/reservas", icon: "calendar-outline" },
 ];
 
+// UI-CONDOMINO (OC-1, decisión de Jorge 2026-12-22): el menú es el mismo para todos los condóminos; "Actas" y
+// "Aprobaciones" del comité de vigilancia salen del menú (eran "Próximamente" sin función) y vuelven con OC-BL-3.
+export const CONDOMINO_NAV: NavItem[] = [
+  { label: "Inicio", route: "/(condomino)", icon: "home-outline" },
+  { label: "Mis pagos", route: "/(condomino)/mis-pagos", icon: "card-outline" },
+  { label: "Reservas", route: "/(condomino)/reservas", icon: "calendar-outline" },
+  { label: "Incidencias", route: "/(condomino)/incidencias", icon: "construct-outline" },
+  { label: "Comunicados", route: "/(condomino)/comunicados", icon: "megaphone-outline" },
+  { label: "Finanzas del condominio", route: "/(condomino)/finanzas", icon: "pie-chart-outline" },
+];
+
+// S3-02: tab bar inferior del condómino en móvil (Inicio · Pagos · Reservas · Más).
+export const CONDOMINO_TABS: NavItem[] = [
+  { label: "Inicio", route: "/(condomino)", icon: "home-outline" },
+  { label: "Pagos", route: "/(condomino)/mis-pagos", icon: "card-outline" },
+  { label: "Reservas", route: "/(condomino)/reservas", icon: "calendar-outline" },
+];
+
 /** Ítem activo según la ruta actual (grupo de rutas fuera; la raíz del grupo es "/"). */
 export function makeIsActive(pathname: string, group: "(company)" | "(operator)") {
   return (route: string) => {

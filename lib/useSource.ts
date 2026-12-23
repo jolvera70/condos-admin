@@ -23,6 +23,12 @@ export function useSource<T>(key: string | null, load: () => Promise<T>, label: 
       if (id === seq.current) setS((p) => ({ data: p.data, loading: false, error: e?.status === 403 ? "forbidden" : "error" }));
     }
   }, [label]);
-  useEffect(() => { if (key !== null) run(); }, [key, run]);
+  // UI-CONDOMINO: con otra `key` (otra unidad, otro condominio, otro mes) los datos anteriores ya no son de lo que se
+  // pide: se descartan y se muestra la carga. "Reintentar" (reload) sí los conserva mientras recarga.
+  useEffect(() => {
+    if (key === null) return;
+    setS({ data: null, loading: true, error: null });
+    run();
+  }, [key, run]);
   return { ...s, reload: run };
 }

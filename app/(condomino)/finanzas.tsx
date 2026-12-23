@@ -1,132 +1,84 @@
-// app/(condomino)/finanzas.tsx
-import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, ScrollView, Text, View } from "react-native";
+// app/(condomino)/finanzas.tsx — UI-CONDOMINO CO-4 (ui-op-cond.md): cobranza del condominio de la unidad elegida en el
+// shell (OC-6), por mes en CDMX (últimos 12). Sin "Fondo de reserva" ni "Gasto del mes" (OC-BL-1: el servidor no tiene
+// un resumen de egresos para residentes). D-6: carga, error con "Reintentar" y 403 propio; un error nunca se ve como
+// "sin datos".
+import { useRouter } from "expo-router";
+import React, { useMemo, useState } from "react";
+import { Text, View } from "react-native";
+import { Button, Card, EmptyState, ErrorState, PageHeader, Select, Skeleton, color, formatMoney, space, toNumber, type } from "@/theme";
+import { CollectionBar } from "../../components/boards/CollectionBar";
+import { CondominoScreen } from "../../components/condomino/CondominoScreen";
 import { apiAuth } from "../../lib/api";
-import { useMyUnits } from "../../lib/condomino";
+import { type BoardCollection, collectionPercent, lastPeriods, periodLabel } from "../../lib/billingStats";
+import type { MyUnit } from "../../lib/condomino";
+import { useSource } from "../../lib/useSource";
 
-const ui = {
-  bg: "#FBF1E1",
-  surface: "#FFFFFF",
-  border: "rgba(21,19,31,0.10)",
-  text: "#2B2B33",
-  textMuted: "#8A8A94",
-};
+function Finance({ unit }: { unit: MyUnit }) {
+  const router = useRouter();
+  const periods = useMemo(() => lastPeriods(), []);
+  const [period, setPeriod] = useState(periods[0]);
+  const month = periodLabel(period);
+  const src = useSource<BoardCollection>(`${unit.orgId}:${unit.boardId}:${period}`, async () => (await apiAuth(
+    `/billing/stats/collection-by-board/mine?orgId=${encodeURIComponent(unit.orgId)}&boardId=${encodeURIComponent(unit.boardId)}&period=${period}`,
+    "GET",
+  )) ?? {}, "cobranza del condominio");
 
-type Collection = { billed: number; collected: number; percentage: number };
+  const collection = () => {
+    if (src.error === "forbidden") {
+      return <ErrorState testID="co-finance-error" compact message="No tienes acceso a esta información." description="Si crees que es un error, contacta a la administración." />;
+    }
+    if (src.error && !src.data) return <ErrorState testID="co-finance-error" compact message="No pudimos cargar la cobranza." onRetry={src.reload} />;
+    if (!src.data) {
+      return (
+        <View testID="co-finance-loading" style={{ gap: space[3] }}>
+          <Skeleton width={96} height={40} />
+          <Skeleton width="100%" height={8} />
+          <Skeleton width="70%" />
+        </View>
+      );
+    }
+    const billed = toNumber(src.data.billed);
+    if (billed <= 0) return <EmptyState testID="co-finance-empty" compact icon="receipt-outline" title={`Aún no hay cuotas de ${month}.`} />;
+    const pct = collectionPercent(src.data);
+    return (
+      <View style={{ gap: space[3] }}>
+        <Text testID="co-finance-percent" style={[type.display, { color: color.text.primary, fontVariant: ["tabular-nums"] }]}>{`${Math.round(pct)} %`}</Text>
+        <CollectionBar value={pct} name="tu condominio" showLabel={false} />
+        <Text testID="co-finance-amounts" style={[type.body, { color: color.text.secondary }]}>
+          {`Se han cobrado ${formatMoney(src.data.collected)} de ${formatMoney(billed)} en cuotas.`}
+        </Text>
+        <Text style={[type.caption, { color: color.text.muted }]}>Incluye las cuotas de todas las unidades del condominio.</Text>
+      </View>
+    );
+  };
 
-function currentPeriod() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return (
+    <>
+      <PageHeader title="Finanzas del condominio" subtitle={`Cómo va la cobranza de tu condominio · Unidad ${unit.identifier}`} />
+      <View style={{ gap: space[4] }}>
+        <View style={{ maxWidth: 320 }}>
+          <Select label="Mes" testID="co-finance-period" value={period} onChange={setPeriod}
+            options={periods.map((p) => ({ value: p, label: periodLabel(p, true) }))} />
+        </View>
+        <Card testID="co-finance-collection" title={`Cobranza de ${month}`}>
+          {collection()}
+        </Card>
+        <Card title="¿Y tu unidad?">
+          <Text style={[type.body, { color: color.text.secondary }]}>Consulta tu saldo y tus pagos.</Text>
+          <View style={{ alignItems: "flex-start" }}>
+            <Button testID="co-finance-my-payments" label="Ver mis pagos" variant="secondary" icon="card-outline"
+              onPress={() => router.push("/(condomino)/mis-pagos" as any)} />
+          </View>
+        </Card>
+      </View>
+    </>
+  );
 }
 
 export default function FinanzasCondominio() {
-  const { units, loading: unitsLoading } = useMyUnits();
-  const selectedUnit = units[0];
-
-  const [collection, setCollection] = useState<Collection | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (unitsLoading) return;
-    if (!selectedUnit) {
-      setLoading(false);
-      return;
-    }
-    (async () => {
-      setLoading(true);
-      try {
-        const coll = await apiAuth(
-          `/billing/stats/collection-by-board/mine?orgId=${encodeURIComponent(selectedUnit.orgId)}&boardId=${encodeURIComponent(selectedUnit.boardId)}&period=${currentPeriod()}`,
-          "GET"
-        ).catch(() => null);
-        setCollection(coll);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [selectedUnit, unitsLoading]);
-
-  const busy = unitsLoading || loading;
-
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: ui.bg }}
-      contentContainerStyle={{
-        padding: 20,
-        gap: 14,
-        ...(Platform.OS === "web" ? { alignItems: "center" } : {}),
-      }}
-    >
-      <View style={{ width: "100%", maxWidth: 900, gap: 14 }}>
-        <Card>
-          <Text style={{ fontSize: 18, fontWeight: "800", color: ui.text, marginBottom: 4 }}>
-            Finanzas del condominio
-          </Text>
-          <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-            Fondo de reserva, cobranza y gastos del mes de tu colonia.
-          </Text>
-        </Card>
-
-        {busy ? (
-          <View style={{ alignItems: "center", paddingVertical: 24 }}>
-            <ActivityIndicator color="#5B4CE0" />
-          </View>
-        ) : !selectedUnit ? (
-          <Card>
-            <Text style={{ color: ui.textMuted, fontSize: 13 }}>
-              Todavía no tienes una unidad asignada. Contacta a la administración de tu condominio.
-            </Text>
-          </Card>
-        ) : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-            <Kpi title="Fondo de reserva" value="—" hint="Próximamente" />
-            <Kpi
-              title="Cobranza del mes"
-              value={collection ? `${Math.round(collection.percentage)}%` : "—"}
-              hint={collection ? "de tu colonia" : "Sin datos del mes"}
-            />
-            <Kpi title="Gasto del mes" value="—" hint="Próximamente" />
-          </View>
-        )}
-      </View>
-    </ScrollView>
-  );
-}
-
-function Card({ children }: { children: React.ReactNode }) {
-  return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 16,
-        padding: 16,
-        backgroundColor: ui.surface,
-        gap: 10,
-        ...(Platform.OS === "web" ? ({ boxShadow: "0 8px 24px rgba(21,19,31,0.08)" } as any) : {}),
-      }}
-    >
-      {children}
-    </View>
-  );
-}
-
-function Kpi({ title, value, hint }: { title: string; value: string; hint?: string }) {
-  return (
-    <View
-      style={{
-        flexGrow: 1,
-        minWidth: 160,
-        borderWidth: 1,
-        borderColor: ui.border,
-        borderRadius: 14,
-        padding: 14,
-        backgroundColor: ui.surface,
-      }}
-    >
-      <Text style={{ color: ui.textMuted, fontSize: 12, marginBottom: 6 }}>{title}</Text>
-      <Text style={{ color: ui.text, fontSize: 22, fontWeight: "800" }}>{value}</Text>
-      {!!hint && <Text style={{ color: ui.textMuted, fontSize: 11, marginTop: 2 }}>{hint}</Text>}
-    </View>
+    <CondominoScreen testID="co-finance" title="Finanzas del condominio" subtitle="Cómo va la cobranza de tu condominio" reading>
+      {(unit) => <Finance key={unit.id} unit={unit} />}
+    </CondominoScreen>
   );
 }
