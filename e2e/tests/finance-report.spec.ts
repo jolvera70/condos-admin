@@ -183,6 +183,8 @@ test("S11-06 saldo inicial: el ADMINISTRADOR lo registra con confirmación y el 
   await page.getByTestId("fin-opening-save").click();
   await expect(page.getByTestId("fin-opening-error")).toContainText("monto válido");
   await page.getByTestId("fin-opening-amount").fill("10,000.50");
+  // S11-07 (S11-REV-04): propone el primer mes con movimientos (acumulado desde sep 2026), no el mes actual
+  await expect(page.getByTestId("fin-opening-date")).toHaveValue("2026-09-01");
   await page.getByTestId("fin-opening-date").selectOption("2026-09-01");
   await assertDodVisual(page);
   await page.getByTestId("fin-opening-save").click();

@@ -40,7 +40,7 @@ export function FinanceReportView({ report: r, audience, mobile, onEditOpening }
   const bal = balanceKpi(r.balance);
   const [unitsShown, setUnitsShown] = useState(UNITS_PAGE);
   const [expShown, setExpShown] = useState(EXPENSES_PAGE);
-  const kpiStyle = mobile ? { flexBasis: "45%" as const, minWidth: 0 } : undefined;
+  const kpiStyle = financeKpiStyle(mobile, admin);
   const canEdit = admin && !!r.canEditOpeningBalance && !!onEditOpening;
   const twoCols = !mobile && admin;
   const colStyle = twoCols ? { flex: 1, minWidth: 0 } : undefined;
@@ -314,9 +314,20 @@ export function FinanceReportView({ report: r, audience, mobile, onEditOpening }
   );
 }
 
+/**
+ * S11-07 (S11-REV-01 / S11-REV-03): en móvil los KPIs van en UNA columna para que el monto nunca se parta a media cifra
+ * ("$30,000 / .00" a 390 px con la rejilla 2×2); en el ancho de lectura del condómino (escritorio), rejilla 2×2 en lugar
+ * de 3 + 1 estirado.
+ */
+export function financeKpiStyle(mobile: boolean, admin = true) {
+  if (mobile) return { flexBasis: "100%" as const, minWidth: 0 };
+  if (!admin) return { flexBasis: "45%" as const, minWidth: 0 };
+  return undefined;
+}
+
 /** Skeleton de los KPIs mientras carga (D-6). */
-export function FinanceKpiSkeleton({ mobile }: { mobile: boolean }) {
-  const s = mobile ? { flexBasis: "45%" as const, minWidth: 0 } : undefined;
+export function FinanceKpiSkeleton({ mobile, admin = true }: { mobile: boolean; admin?: boolean }) {
+  const s = financeKpiStyle(mobile, admin);
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
       {["Ingresos cobrados", "Egresos", "Saldo del mes", "Acumulado"].map((l) => <KpiCard key={l} label={l} value="" loading style={s} />)}

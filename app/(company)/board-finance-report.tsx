@@ -87,7 +87,11 @@ export default function BoardFinanceReportScreen() {
   const dateOptions = useMemo(() => openingDateOptions(currentPeriod()), []);
   const openOpening = () => {
     const o = report.data?.balance.opening;
-    setOpening({ amount: o ? String(o.amount) : "", asOf: o?.asOf ?? dateOptions[0].value, confirm: false, error: null, saving: false });
+    // S11-07 (S11-REV-04): por defecto, el primer mes con movimientos (si está en la lista) y no el mes actual, para que
+    // aceptar el valor propuesto no deje los meses anteriores en "Sin datos antes del …".
+    const since = report.data?.balance.cumulative?.since;
+    const firstMonth = since ? dateOptions.find((d) => d.value === `${since}-01`)?.value : undefined;
+    setOpening({ amount: o ? String(o.amount) : "", asOf: o?.asOf ?? firstMonth ?? dateOptions[0].value, confirm: false, error: null, saving: false });
   };
   const saveOpening = async () => {
     if (!opening) return;

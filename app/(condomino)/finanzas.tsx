@@ -56,7 +56,7 @@ function Finance({ unit }: { unit: MyUnit }) {
   } else if (!src.data) {
     body = (
       <View style={{ gap: space[6] }}>
-        <FinanceKpiSkeleton mobile={mobile} />
+        <FinanceKpiSkeleton mobile={mobile} admin={false} />
         <LoadingState variant="list" rows={4} testID="fin-loading" />
       </View>
     );
