@@ -3,7 +3,7 @@
 import { expect, test } from "@playwright/test";
 import * as d from "../fixtures/data";
 import { assertDodVisual } from "../fixtures/harness";
-import { B1, gotoCondo, openCondo, pickUnit } from "../fixtures/condo";
+import { B1, U1, gotoCondo, openCondo, pickUnit } from "../fixtures/condo";
 import { capture, noInternals } from "../fixtures/staff";
 
 const png = (name: string) => ({ name, mimeType: "image/png", buffer: d.PNG_1PX });
@@ -13,6 +13,7 @@ test("CO-1 (1, 2, 5): solo las del condominio de la unidad, estados en español 
   await gotoCondo(page, "incidencias");
   await expect(page.getByTestId("co-incident-i1")).toBeVisible();
   expect(a.calls.find((c) => c.path === "/board/tasks")!.query).toContain("reportedBy=me");
+  expect(a.calls.find((c) => c.path === "/board/tasks")!.query).toContain(`boardId=${B1}`); // S11-02: filtro en el servidor
   await expect(page.getByTestId("co-incidents-tab-open")).toContainText("Abiertas (2)");
   await expect(page.getByTestId("co-incidents-tab-closed")).toContainText("Cerradas (2)");
   await expect(page.getByTestId("co-incident-status-i1")).toContainText("Recibida");
@@ -89,7 +90,7 @@ test("CO-1 (4): reportar con 2 fotos; si falla una, el reporte existe y la foto 
   await expect(page.getByTestId("toast")).toContainText("Incidencia reportada");
   await expect(page.getByTestId("co-incident-photos-failed")).toContainText("una foto no se pudo subir");
   const post = a.calls.find((c) => c.method === "POST" && c.path === `/board/boards/${B1}/tasks`)!;
-  expect(post.body).toEqual({ title: "Se fundió la luz", description: "Pasillo del piso 2." });
+  expect(post.body).toEqual({ title: "Se fundió la luz", description: "Pasillo del piso 2.", unitId: U1 }); // S11-03
   await expect(form).toContainText("No se pudo subir");
   await form.getByRole("button", { name: /Reintentar subir dos\.png/ }).click();
   await expect(page.getByTestId("co-incident-photos-done")).toBeVisible();

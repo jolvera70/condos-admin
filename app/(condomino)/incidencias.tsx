@@ -21,10 +21,11 @@ function Incidents({ unit }: { unit: MyUnit }) {
   const params = useLocalSearchParams<{ tab?: string }>();
   const tab: Tab = params.tab === "closed" ? "closed" : "open";
   const src = useSource<IncidentDto[]>(`${unit.orgId}:${unit.boardId}`, async () => {
-    const raw: any = await apiAuth(`/board/tasks?orgId=${encodeURIComponent(unit.orgId)}&reportedBy=me&size=100&sortBy=createdAt&dir=DESC`, "GET");
+    // S11-02/S11-03: el servidor filtra por condominio y por las unidades de la persona (ya no las 100 de toda la org)
+    const raw: any = await apiAuth(`/board/tasks?orgId=${encodeURIComponent(unit.orgId)}&reportedBy=me&boardId=${encodeURIComponent(unit.boardId)}&size=100&sortBy=createdAt&dir=DESC`, "GET");
     return (Array.isArray(raw) ? raw : raw?.content ?? []).map((t: any) => ({ ...t, id: String(t.id) }));
   }, "incidencias reportadas");
-  const mine = useMemo(() => incidentsOfBoard(src.data ?? [], unit.boardId), [src.data, unit.boardId]);
+  const mine = useMemo(() => incidentsOfBoard(src.data ?? [], unit.boardId, unit.id), [src.data, unit.boardId, unit.id]);
   const open = mine.filter(isOpenIncident);
   const closed = mine.filter((t) => !isOpenIncident(t));
   const rows = tab === "closed" ? closed : open;

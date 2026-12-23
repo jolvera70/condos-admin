@@ -3,6 +3,8 @@
 export type IncidentDto = {
   id: string; boardId?: string | null; title?: string | null; description?: string | null; status?: string | null;
   createdAt?: string | null; reportedBy?: string | null;
+  /** S11-03 (ARQ-70): unidad desde la que se reportó (null: reportada por el personal o legado). */
+  unitId?: string | null;
 };
 
 export const INCIDENT_TITLE_MIN = 3;
@@ -13,10 +15,15 @@ export const MAX_INCIDENT_PHOTOS = 3;
 /** Abiertas: recibidas o en atención. Todo lo demás (resueltas, canceladas, archivadas) va en Cerradas. */
 export const isOpenIncident = (t: Pick<IncidentDto, "status">) => t.status === "OPEN" || t.status === "IN_PROGRESS";
 
-/** Solo las del condominio de la unidad elegida (`reportedBy=me` trae las de toda la org), de la más nueva a la más vieja. */
-export function incidentsOfBoard<T extends IncidentDto>(list: T[], boardId: string): T[] {
+/**
+ * Solo las del condominio de la unidad elegida, de la más nueva a la más vieja. El servidor ya filtra por `boardId`
+ * (S11-02) y por las unidades de la persona (S11-03); aquí además, con `unitId`, solo las de ESA unidad (si la persona
+ * tiene dos unidades en el mismo condominio, cada una ve las suyas). Sin `unitId` en la incidencia se muestra.
+ */
+export function incidentsOfBoard<T extends IncidentDto>(list: T[], boardId: string, unitId?: string): T[] {
   return list
     .filter((t) => String(t.boardId ?? "") === boardId)
+    .filter((t) => !unitId || !t.unitId || String(t.unitId) === unitId)
     .sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
 }
 
