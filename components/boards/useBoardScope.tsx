@@ -63,13 +63,16 @@ export function useBoardScope(role: ScopeRole): BoardScope {
 
 /** OC-10: 403 del condominio en las pantallas del administrador / supervisor (sin "Reintentar"). */
 export function BoardForbidden() {
+  return <Card><BoardForbiddenContent /></Card>;
+}
+
+/** S10-04 (ARQ-51): el mismo estado sin `Card`, para pantallas que ya están dentro de una. Nunca ofrece "Reintentar". */
+export function BoardForbiddenContent() {
   const router = useRouter();
   return (
-    <Card>
-      <EmptyState testID="admin-board-forbidden" icon="lock-closed-outline" title="No tienes acceso a este condominio."
-        description="Si necesitas verlo, pídelo al administrador de tu empresa."
-        action={{ label: "Ir a Condominios", onPress: () => router.push("/(company)/boards" as any) }} />
-    </Card>
+    <EmptyState testID="admin-board-forbidden" icon="lock-closed-outline" title="No tienes acceso a este condominio."
+      description="Si necesitas verlo, pídelo al administrador de tu empresa."
+      action={{ label: "Ir a Condominios", onPress: () => router.push("/(company)/boards" as any) }} />
   );
 }
 

@@ -8,6 +8,7 @@ import {
   color, formatDate, reservationStatus, space, type, useToast,
 } from "@/theme";
 import { RowMenu, useRowMenu } from "../boards/RowMenu";
+import { BoardForbiddenContent } from "../boards/useBoardScope";
 import { todayCdmx } from "../tasks/logic";
 import { apiAuth } from "../../lib/api";
 import {
@@ -77,6 +78,7 @@ export function BoardReservationsTable({ boardId, amenities, amenityFilter, onAm
 
   const table = () => {
     if ("error" in range) return null;
+    if (src.error === "forbidden") return <BoardForbiddenContent />; // S10-04 (ARQ-51)
     if (src.error && !src.data) return <ErrorState testID="reservations-error" message="No pudimos cargar las reservaciones." onRetry={src.reload} />;
     if (!src.data) return <LoadingState testID="reservations-loading" rows={4} />;
     if (!rows.length) {

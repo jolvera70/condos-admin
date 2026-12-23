@@ -15,6 +15,7 @@ import {
   Banner, Button, Card, Dialog, ErrorState, LoadingState, PageHeader, Screen, Skeleton, TextField,
   color, formatDate, formatDateTime, layout, space, type, useToast, webFocus,
 } from "@/theme";
+import { BoardForbidden } from "../../components/boards/useBoardScope";
 
 const URL_RE = /(https?:\/\/|www\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|mx|net|org|io|app|co|info|biz|me|ly|link|site|online|xyz|shop|store|page|dev|gob|edu)\b)/i;
 const EXAMPLE_REFERENCE = "Torre A-302";
@@ -38,6 +39,7 @@ export default function BoardPaymentInfoScreen() {
   const [info, setInfo] = useState<PaymentInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
   const [form, setForm] = useState<Form>(empty);
   const [bankEdited, setBankEdited] = useState(false);
   const [clabeTouched, setClabeTouched] = useState(false);
@@ -57,8 +59,10 @@ export default function BoardPaymentInfoScreen() {
       setForm(fromInfo(p));
       // Banco "editado a mano" solo si no coincide con el sugerido por su CLABE; si no, se vuelve a sugerir al cambiarla.
       setBankEdited(!!p?.configured && p.bankName !== bankForClabe(p.clabe));
-    } catch {
+    } catch (e: any) {
+      console.warn("[BoardPaymentInfo] falló cargar", e?.status ?? "");
       setLoadError(true);
+      setForbidden(e?.status === 403); // S10-04 (ARQ-51)
     } finally {
       setLoading(false);
     }
@@ -256,6 +260,8 @@ export default function BoardPaymentInfoScreen() {
           <View style={{ flex: 1.3 }}><Card padding="lg"><LoadingState variant="fields" rows={4} /></Card></View>
           <View style={{ flex: 1 }}><Card padding="lg"><Skeleton width="60%" height={20} /><Skeleton width="100%" height={180} /></Card></View>
         </View>
+      ) : forbidden ? (
+        <BoardForbidden />
       ) : loadError ? (
         <Card><ErrorState message="No pudimos cargar los datos de pago." onRetry={load} /></Card>
       ) : (

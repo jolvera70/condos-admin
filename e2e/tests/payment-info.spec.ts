@@ -49,3 +49,14 @@ test("QA-S3-04i: instrucciones con <script> se muestran como texto en la vista p
   expect(await page.locator("script", { hasText: "__xss" }).count()).toBe(0);
   expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
 });
+
+test("S10-04 (ARQ-51): 403 en Datos de pago → 'No tienes acceso a este condominio.' sin Reintentar", async ({ page }) => {
+  await login(page, "SUPERVISOR");
+  await mockApi(page, {
+    "/auth/me": { body: d.me("SUPERVISOR") },
+    "GET /board/boards/*/payment-info": { status: 403, body: {} },
+  });
+  await page.goto(url);
+  await expect(page.getByTestId("admin-board-forbidden")).toContainText("No tienes acceso a este condominio.");
+  await expect(page.getByRole("button", { name: "Reintentar" })).toHaveCount(0);
+});
