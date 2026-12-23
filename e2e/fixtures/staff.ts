@@ -159,7 +159,7 @@ export const adminQs = (boardId = T, boardName = "Torres del Sol") =>
   `boardId=${boardId}&orgId=${d.ORG}&boardName=${encodeURIComponent(boardName)}`;
 
 /**
- * Abre una pantalla del operativo. `/comunicados`, `/incidencias` y `/reservas` también existen en el grupo del
+ * Abre una pantalla del operativo. `/incidencias` y `/reservas` también existen en el grupo del
  * condómino (OC-8): se entra por la navegación del operativo.
  */
 export async function gotoOperator(page: import("@playwright/test").Page, path: string, nav?: RegExp) {

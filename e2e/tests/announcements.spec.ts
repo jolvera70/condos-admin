@@ -11,7 +11,7 @@ async function open(page: Page, role: d.Role, url: string | null, over: ApiMap =
   const a = staffApi(role, over);
   const res = await mockApi(page, a.map);
   if (url) await page.goto(url);
-  else await gotoOperator(page, "/comunicados", /Comunicados$/);
+  else await gotoOperator(page, "/operativo/comunicados"); // S11-04 (ARQ-60): URL directa, sin chocar con la del condómino
   return { ...a, ...res };
 }
 const gets = (calls: { method: string; path: string; query: string }[], board = T) => calls.filter((c) => c.method === "GET" && c.path === `/board/boards/${board}/announcements`);
@@ -19,6 +19,8 @@ const gets = (calls: { method: string; path: string; query: string }[], board = 
 test("V-2 (1, 3, 5, 7): operativo — editar en Dialog con PATCH, sin Archivar ni Archivados, cuerpo en 4 líneas con Ver más", async ({ page }, info) => {
   const a = await open(page, "OPERATIVO", null);
   await expect(page.getByTestId("announcement-an1")).toBeVisible();
+  await expect(page.getByTestId("op-announcements")).toBeVisible(); // S11-04: URL directa del operativo
+  await expect(page.getByTestId("co-announcements")).toHaveCount(0);
   expect(gets(a.calls)[0].query).toBe(""); // sin includeArchived
   await expect(page.getByTestId("announcement-an3")).toHaveCount(0);
   await expect(page.getByTestId("announcements-tab-archived")).toHaveCount(0);

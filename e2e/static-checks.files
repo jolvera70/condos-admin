@@ -71,7 +71,7 @@ app/(company)/board-expenses.tsx
 components/announcements/AnnouncementsView.tsx
 components/announcements/AnnouncementCard.tsx
 components/announcements/AnnouncementFormDialog.tsx
-app/(operator)/comunicados.tsx
+app/(operator)/operativo/comunicados.tsx
 app/(company)/board-announcements.tsx
 components/units/UnitsView.tsx
 components/units/UnitFormDialog.tsx

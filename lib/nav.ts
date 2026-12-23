@@ -20,7 +20,7 @@ export const OPERATOR_NAV: NavItem[] = [
   { label: "Incidencias", route: "/(operator)/incidencias", icon: "construct-outline" },
   { label: "Pagos", route: "/(operator)/pagos", icon: "card-outline" },
   { label: "Egresos", route: "/(operator)/egresos", icon: "wallet-outline" },
-  { label: "Comunicados", route: "/(operator)/comunicados", icon: "megaphone-outline" },
+  { label: "Comunicados", route: "/(operator)/operativo/comunicados", icon: "megaphone-outline" }, // S11-04 (ARQ-60)
   { label: "Reservas", route: "/(operator)/reservas", icon: "calendar-outline" },
 ];
 

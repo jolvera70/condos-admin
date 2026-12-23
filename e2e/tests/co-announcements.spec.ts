@@ -50,3 +50,11 @@ test("CO-3 / V-2 (4): un 500 muestra announcements-error y Reintentar; vacío pr
   await expect(page.getByTestId("announcements-empty")).toContainText("Aún no hay comunicados");
   await expect(page.getByTestId("announcements-empty")).toContainText("Aquí verás los avisos que publique la administración.");
 });
+
+// S11-04 (ARQ-60): las URLs ya no chocan: `/comunicados` es la del condómino y `/operativo/comunicados` la del operativo.
+test("S11-04: /comunicados abierto directo es la del condómino", async ({ page }) => {
+  await openCondo(page);
+  await page.goto("/comunicados");
+  await expect(page.getByTestId("co-announcements")).toBeVisible();
+  await expect(page.getByTestId("op-announcements")).toHaveCount(0);
+});
