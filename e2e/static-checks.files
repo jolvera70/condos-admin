@@ -102,3 +102,8 @@ lib/incidents.ts
 app/(condomino)/reservas.tsx
 components/amenities/ReservationDialog.tsx
 lib/amenities.ts
+# S11-06: reporte financiero mensual (administración y Finanzas del condómino)
+app/(company)/board-finance-report.tsx
+app/(condomino)/finanzas.tsx
+components/reports/FinanceReportView.tsx
+lib/financeReport.ts

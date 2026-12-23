@@ -240,26 +240,43 @@ export default function Reports() {
           </Section>
         )}
         <Card title="Detalle por condominio" padding="none" testID="reports-table-collection-card">
+          {/* S11-06: columna "Acciones" con el reporte financiero; la fila deja de ser pulsable (sin pulsables anidados). */}
           <DataTable testID="reports-table-collection" accessibilityLabel={`Cobranza por condominio de ${monthYear}`}
             rows={colRows} rowKey={(r) => r.boardId}
-            onRowPress={(r) => go("/(company)/board-billing", boardParams(r))} rowLabel={(r) => `Ver cobranza de ${r.name}`}
             columns={[
               { key: "name", header: "Condominio", flex: 2, render: (r) => <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{r.name}</Text> },
               { key: "billed", header: "Facturado", align: "right", render: (r) => formatMoney(r.billed) },
               { key: "collected", header: "Cobrado", align: "right", render: (r) => formatMoney(r.collected) },
               { key: "pending", header: "Pendiente", align: "right", render: (r) => formatMoney(r.pending) },
               { key: "rate", header: "Cobranza", align: "right", render: (r) => rateBadge(r.billed, r.pct) },
+              { key: "actions", header: "Acciones", flex: 2.6, render: (r) => boardActions(r, "billing") },
             ]}
             mobileRow={(r) => ({
               title: r.name,
               subtitle: r.billed > 0 ? `${formatMoney(r.collected, { decimals: 0 })} de ${formatMoney(r.billed, { decimals: 0 })}` : "Sin cuotas este mes",
               trailing: rateBadge(r.billed, r.pct),
               onPress: () => go("/(company)/board-billing", boardParams(r)),
+              actions: financeAction(r, true),
             })} />
         </Card>
       </View>
     );
   };
+
+  /* ---------- S11-06: acciones por condominio (cobranza / egresos y reporte financiero del mes del filtro) ---------- */
+  const financeAction = (r: { boardId: string; name: string }, _mobileRow = false) => (
+    <Button testID={`reports-finance-report-${r.boardId}`} variant="ghost" icon="stats-chart-outline" label="Reporte financiero"
+      accessibilityLabel={`Reporte financiero de ${r.name}`}
+      onPress={() => go("/(company)/board-finance-report", { ...boardParams(r), period })} />
+  );
+  const boardActions = (r: { boardId: string; name: string }, to: "billing" | "expenses") => (
+    <View style={{ flexDirection: "row", gap: space[1], flexWrap: "wrap", justifyContent: "flex-end" }}>
+      <Button testID={`reports-go-${to}-${r.boardId}`} variant="ghost" label={to === "billing" ? "Ver cobranza" : "Ver egresos"}
+        accessibilityLabel={`${to === "billing" ? "Ver cobranza" : "Ver egresos"} de ${r.name}`}
+        onPress={() => go(to === "billing" ? "/(company)/board-billing" : "/(company)/board-expenses", boardParams(r))} />
+      {financeAction(r)}
+    </View>
+  );
 
   /* ---------- Pestaña Gastos ---------- */
   const balance = colTot.collected - expTotal;
@@ -300,19 +317,20 @@ export default function Reports() {
         <Card title="Detalle por condominio" padding="none">
           <DataTable testID="reports-table-expenses" accessibilityLabel={`Egresos por condominio de ${monthYear}`}
             rows={expRows} rowKey={(r) => r.boardId}
-            onRowPress={(r) => go("/(company)/board-expenses", boardParams(r))} rowLabel={(r) => `Ver egresos de ${r.name}`}
             columns={[
               { key: "name", header: "Condominio", flex: 2, render: (r) => <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{r.name}</Text> },
               { key: "expenses", header: "Egresos", align: "right", render: (r) => formatMoney(r.expenses) },
               { key: "collected", header: "Cobrado", align: "right", render: (r) => formatMoney(r.collected) },
               { key: "balance", header: "Cobrado menos egresos", flex: 1.4, align: "right", render: (r) => signedText(r.balance) },
               { key: "share", header: "% del total de egresos", flex: 1.2, align: "right", render: (r) => formatPercent(r.share) },
+              { key: "actions", header: "Acciones", flex: 2.6, render: (r) => boardActions(r, "expenses") },
             ]}
             mobileRow={(r) => ({
               title: r.name,
               subtitle: `Egresos ${formatMoney(r.expenses, { decimals: 0 })} · ${formatPercent(r.share)} del total`,
               trailing: signedText(r.balance),
               onPress: () => go("/(company)/board-expenses", boardParams(r)),
+              actions: financeAction(r, true),
             })} />
         </Card>
       </View>
@@ -375,8 +393,8 @@ export default function Reports() {
                 <View style={{ flexDirection: "row", gap: space[1], flexWrap: "wrap" }}>
                   <Button testID={`reports-work-tasks-${r.boardId}`} variant="ghost" label="Ver tareas" accessibilityLabel={`Ver tareas de ${r.name}`}
                     onPress={() => go("/(company)/board-tasks", boardParams(r))} />
-                  <Button testID={`reports-work-report-${r.boardId}`} variant="ghost" icon="document-text-outline" label="Reporte para el comité"
-                    accessibilityLabel={`Reporte para el comité de ${r.name}`} onPress={() => go("/(company)/board-report", reportParams(r))} />
+                  <Button testID={`reports-work-report-${r.boardId}`} variant="ghost" icon="document-text-outline" label="Reporte de trabajo"
+                    accessibilityLabel={`Reporte de trabajo de ${r.name}`} onPress={() => go("/(company)/board-report", reportParams(r))} />
                 </View>
               ) },
             ]}
@@ -389,7 +407,7 @@ export default function Reports() {
                   <IconButton testID={`reports-work-tasks-${r.boardId}`} icon="list-outline" accessibilityLabel={`Ver tareas de ${r.name}`}
                     onPress={() => go("/(company)/board-tasks", boardParams(r))} />
                   <IconButton testID={`reports-work-report-${r.boardId}`} icon="document-text-outline"
-                    accessibilityLabel={`Reporte para el comité de ${r.name}`} onPress={() => go("/(company)/board-report", reportParams(r))} />
+                    accessibilityLabel={`Reporte de trabajo de ${r.name}`} onPress={() => go("/(company)/board-report", reportParams(r))} />
                 </View>
               ),
             })} />
