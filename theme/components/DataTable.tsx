@@ -24,6 +24,8 @@ export type DataTableMobileRow = {
   subtitle?: string;
   trailing?: React.ReactNode;
   trailingSub?: React.ReactNode;
+  /** S10-05: acciones visibles bajo la fila en móvil; van fuera de la fila pulsable (sin controles anidados). */
+  actions?: React.ReactNode;
   onPress?: () => void;
 };
 
@@ -52,7 +54,13 @@ export function DataTable<T>({ columns, rows, rowKey, mobileRow, testID, accessi
           return (
             <View key={rowKey(r)} role="listitem">
               <ListRow testID={testID ? `${testID}-row-${rowKey(r)}` : undefined} title={m.title} subtitle={m.subtitle}
-                trailing={m.trailing} trailingSub={m.trailingSub} onPress={m.onPress} last={i === rows.length - 1} />
+                trailing={m.trailing} trailingSub={m.trailingSub} onPress={m.onPress} last={!!m.actions || i === rows.length - 1} />
+              {m.actions ? (
+                <View testID={testID ? `${testID}-actions-${rowKey(r)}` : undefined}
+                  style={{ paddingHorizontal: space[4], paddingBottom: space[3], borderBottomWidth: i === rows.length - 1 ? 0 : 1, borderBottomColor: color.border.subtle }}>
+                  {m.actions}
+                </View>
+              ) : null}
             </View>
           );
         })}

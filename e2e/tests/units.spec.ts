@@ -75,10 +75,9 @@ test("V-1 (5, 6) / S10-03: administrador — Dar acceso valida la contraseña, 4
   await expect(page.getByTestId("units-table")).toContainText("Comité");
   await expect(page.getByTestId("units-table")).toContainText("2 de 4");
   await expect(page.getByTestId("units-table")).toContainText("4 de 4");
-  if (!mobile(page)) {
-    await expect(page.getByTestId("unit-access-btn-un2")).toBeVisible(); // "Dar acceso" a la vista cuando hay lugar
-    await expect(page.getByTestId("unit-access-btn-un10")).toHaveCount(0); // 4 de 4: sin lugar
-  }
+  // "Dar acceso" a la vista cuando hay lugar, también en móvil (S10-05, S10-REV-04)
+  await expect(page.getByTestId("unit-access-btn-un2")).toBeVisible();
+  await expect(page.getByTestId("unit-access-btn-un10")).toHaveCount(0); // 4 de 4: sin lugar
   await assertDodVisual(page);
   await capture(page, "admin-board-units", info.project.name);
   await action(page, "un2", "unit-access-un2", true);
@@ -189,6 +188,46 @@ test("S10-03 (ARQ-69): personas con acceso — lista con nombre y correo, quitar
   await page.getByTestId("unit-access-submit").click();
   await expect(page.getByTestId("toast").last()).toContainText("Acceso creado para Casa 11");
   expect(a.calls.filter((c) => c.path === "/board/units/un-new/residents").at(-1)!.body).toEqual({ userId: "c-new" });
+});
+
+test("S10-05 (S10-REV-04/05): en 390 px «Dar acceso» y «n de 4» están a la vista y «Personas con acceso» no corta nombre ni correo", async ({ page }, info) => {
+  test.skip(!mobile(page), "solo móvil");
+  const a = await open(page, "ADMINISTRADOR", `/board-units?${adminQs()}`, {
+    "GET /user/users": { body: [...staffPeople, { id: "c2", fullName: "Mario Sánchez", email: "mario@example.test", orgs: [{ orgId: d.ORG, role: "CONDOMINO", status: "ACTIVE" }] }] },
+  });
+  await expect(page.getByTestId("units-table")).toBeVisible();
+  const btn = page.getByTestId("unit-access-btn-un2");
+  await expect(btn).toBeVisible();
+  expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // el botón abre "Dar acceso" (no la hoja de acciones de la fila)
+  await btn.click();
+  await expect(page.getByTestId("unit-access-dialog")).toContainText("Dar acceso a Casa 2");
+  await expect(page.getByTestId("unit-menu")).not.toBeVisible();
+  await page.getByTestId("unit-access-dialog").getByRole("button", { name: "Cancelar" }).click();
+  // "2 de 4" abre "Personas con acceso"
+  await page.getByTestId("unit-access-count-un1").click();
+  const row = page.getByTestId("unit-person-c1");
+  await expect(row).toContainText("Lucía Pérez");
+  await expect(row).toContainText("lucia@example.test");
+  const clipped = (txt: string) => row.getByText(txt, { exact: true }).evaluate((el) => {
+    const e = el as HTMLElement;
+    return { clip: e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1, h: e.getBoundingClientRect().height,
+      lh: parseFloat(getComputedStyle(e).lineHeight) || 16 };
+  });
+  const name = await clipped("Lucía Pérez");
+  expect(name.clip).toBe(false);
+  const mail = await clipped("lucia@example.test");
+  expect(mail.clip).toBe(false);
+  expect(mail.h).toBeLessThan(mail.lh * 1.5); // una sola línea: el correo no se parte
+  // "Quitar acceso" queda debajo de nombre y correo
+  const nameBox = (await row.getByText("Lucía Pérez", { exact: true }).boundingBox())!;
+  const rmBox = (await page.getByTestId("unit-person-remove-c1").boundingBox())!;
+  expect(rmBox.y).toBeGreaterThan(nameBox.y + nameBox.height - 1);
+  expect(rmBox.height).toBeGreaterThanOrEqual(44);
+  await assertDodVisual(page);
+  await capture(page, "admin-unit-people-390-s10-05", info.project.name);
+  expect(a.calls.filter((c) => c.method !== "GET")).toHaveLength(0);
 });
 
 test("V-1 (7): supervisor con condominio ajeno → admin-board-forbidden; error y vacío", async ({ page }) => {

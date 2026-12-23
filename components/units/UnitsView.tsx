@@ -93,10 +93,6 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
     }
     return items;
   };
-  const accessText = (u: UnitDto) => {
-    const n = residentIds(u).length;
-    return `${n ? `${accessLabel(u)} con acceso` : "Sin acceso"}${mode === "admin" && n && u.committeeMember ? " · Comité" : ""}`;
-  };
   const accessCell = (u: UnitDto) => {
     const n = residentIds(u).length;
     const name = u.identifier || "la unidad";
@@ -158,8 +154,10 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
               ]}
               mobileRow={(u) => ({
                 title: u.identifier || "Sin identificador",
-                subtitle: `${u.ownerName || "Sin propietario"} · ${accessText(u)}`,
+                subtitle: u.ownerName || "Sin propietario",
                 trailing: <StatusBadge status={u.status} map={unitStatus} size="sm" />,
+                // S10-05 (S10-REV-04): en móvil también se ven "n de 4" (abre "Personas con acceso") y "Dar acceso"
+                actions: accessCell(u),
                 onPress: menuItems(u).length ? () => menu.open(u.id, u, menuItems(u).length) : undefined,
               })} />
           )}

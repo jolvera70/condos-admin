@@ -3,8 +3,8 @@
 // permite "Quitar acceso" con confirmación (DELETE /board/units/{id}/residents/{userId}: la cuenta no se borra).
 // D-6: carga con LoadingState, error con ErrorState + "Reintentar".
 import React, { useEffect, useState } from "react";
-import { Text, View } from "react-native";
-import { Banner, Button, Dialog, ErrorState, ListRow, LoadingState, color, space, type } from "@/theme";
+import { Text, View, useWindowDimensions } from "react-native";
+import { Banner, Button, Dialog, ErrorState, ListRow, LoadingState, color, layout, space, type } from "@/theme";
 import { apiAuth } from "../../lib/api";
 import { MAX_RESIDENTS, UnitDto, canAddResident, residentIds } from "../../lib/units";
 
@@ -63,6 +63,8 @@ export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
     }
   };
 
+  // S10-05 (S10-REV-05): en pantallas angostas, nombre y correo a todo el ancho y "Quitar acceso" debajo
+  const narrow = useWindowDimensions().width < layout.breakpointMobile;
   const title = unit ? `Personas con acceso a ${unit.identifier ?? "la unidad"}` : "";
   return (
     <>
@@ -78,12 +80,27 @@ export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
             : !people ? <LoadingState testID="unit-people-loading" rows={Math.max(1, ids.length)} />
               : (
                 <View>
-                  {people.map((p, i) => (
-                    <ListRow key={p.id} testID={`unit-person-${p.id}`} leadingIcon="person-outline" title={p.name} subtitle={p.email || "Sin correo registrado"}
-                      last={i === people.length - 1}
-                      trailing={<Button testID={`unit-person-remove-${p.id}`} label="Quitar acceso" variant="secondary"
-                        accessibilityLabel={`Quitar el acceso de ${p.name}`} onPress={() => { setRemoveError(null); setRemoving(p); }} />} />
-                  ))}
+                  {people.map((p, i) => {
+                    const removeBtn = (
+                      <Button testID={`unit-person-remove-${p.id}`} label="Quitar acceso" variant="secondary"
+                        accessibilityLabel={`Quitar el acceso de ${p.name}`} onPress={() => { setRemoveError(null); setRemoving(p); }} />
+                    );
+                    return narrow ? (
+                      <ListRow key={p.id} testID={`unit-person-${p.id}`} leadingIcon="person-outline" title={p.name} titleLines={2}
+                        last={i === people.length - 1}
+                        footer={(
+                          <View style={{ gap: space[2], alignItems: "flex-start" }}>
+                            <Text numberOfLines={1} ellipsizeMode="middle" style={[type.caption, { color: color.text.muted, alignSelf: "stretch" }]}>
+                              {p.email || "Sin correo registrado"}
+                            </Text>
+                            {removeBtn}
+                          </View>
+                        )} />
+                    ) : (
+                      <ListRow key={p.id} testID={`unit-person-${p.id}`} leadingIcon="person-outline" title={p.name} subtitle={p.email || "Sin correo registrado"}
+                        last={i === people.length - 1} trailing={removeBtn} />
+                    );
+                  })}
                 </View>
               )}
           {unit && !canAddResident(unit) && unit.status !== "INACTIVE" ? (
