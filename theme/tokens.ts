@@ -132,6 +132,42 @@ export const taskStatus: Record<TaskStatus, { label: string; plural: string; ton
   ARCHIVED: { label: "Archivada", plural: "Archivadas", tone: "neutral", icon: "archive-outline" },
 };
 
+/**
+ * UI-PERSONAL (ui-op-cond.md §3.4): estados de las secciones del condominio. Etiqueta + tono + ícono; un valor que no
+ * esté aquí se muestra como "Sin estado" (StatusBadge). `null` = ese estado no lleva badge (p. ej. comunicado vigente).
+ */
+export type StatusMap = Record<string, { label: string; tone: FeedbackTone; icon: string } | null>;
+export const unitStatus: StatusMap = {
+  ACTIVE: { label: "Activa", tone: "success", icon: "checkmark-circle" },
+  INACTIVE: { label: "Dada de baja", tone: "neutral", icon: "remove-circle-outline" },
+};
+export const amenityStatus: StatusMap = {
+  ACTIVE: { label: "Activa", tone: "success", icon: "checkmark-circle" },
+  INACTIVE: { label: "Desactivada", tone: "neutral", icon: "pause-circle-outline" },
+};
+export const announcementStatus: StatusMap = {
+  ACTIVE: null,
+  ARCHIVED: { label: "Archivado", tone: "neutral", icon: "archive-outline" },
+};
+export const expenseStatus: StatusMap = {
+  ACTIVE: null,
+  CANCELLED: { label: "Cancelado", tone: "neutral", icon: "close-circle-outline" },
+};
+/** PAST es derivado en el cliente: CONFIRMED con fecha anterior a hoy en CDMX. */
+export const reservationStatus: StatusMap = {
+  CONFIRMED: { label: "Confirmada", tone: "success", icon: "checkmark-circle" },
+  CANCELLED: { label: "Cancelada", tone: "neutral", icon: "close-circle-outline" },
+  PAST: { label: "Realizada", tone: "neutral", icon: "time-outline" },
+};
+/** Lo que ve el condómino de su reporte (PR 2). */
+export const incidentStatus: StatusMap = {
+  OPEN: { label: "Recibida", tone: "info", icon: "time-outline" },
+  IN_PROGRESS: { label: "En atención", tone: "warning", icon: "construct-outline" },
+  DONE: { label: "Resuelta", tone: "success", icon: "checkmark-circle" },
+  CANCELED: { label: "Cancelada", tone: "neutral", icon: "close-circle-outline" },
+  ARCHIVED: { label: "Archivada", tone: "neutral", icon: "archive-outline" },
+};
+
 /** Etiquetas de método de pago en español (hoy se muestra "TRANSFER"). */
 export const paymentMethodLabels: Record<string, string> = {
   TRANSFER: "Transferencia",

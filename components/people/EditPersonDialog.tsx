@@ -105,7 +105,7 @@ export function EditPersonDialog({ person, people, onClose, onSaved, onPartial }
             onChangeText={setPassword} onBlur={touch("password")} errorText={password ? show("password") : undefined}
             helperText={`${PASSWORD_HELP} Compártela por un medio seguro.`} />
         ) : (
-          <Button testID="user-edit-password-toggle" label="Restablecer contraseña" icon="key-outline" variant="ghost"
+          <Button testID="user-edit-reset-password" label="Restablecer contraseña" icon="key-outline" variant="ghost"
             onPress={() => setShowPassword(true)} />
         )}
       </View>

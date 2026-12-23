@@ -21,19 +21,24 @@ async function pick(page: Page, testId: string) {
   await chooser.setFiles({ name: "recibo.png", mimeType: "image/png", buffer: d.PNG_1PX });
 }
 
-async function open(page: Page, path: string, nav: string | null) {
+async function open(page: Page, path: string, nav: string | null, create: string | null) {
   await page.goto(path);
-  if (!nav) return;
-  await expect(page.getByTestId("expense-receipt-pick")).toBeVisible(); // ya cargó el shell del operativo
-  const menu = page.getByTestId("topbar-menu");
-  if (await menu.isVisible()) await menu.click(); // 390 px: la navegación vive en el cajón
-  await page.getByRole("link", { name: nav }).first().click();
+  if (nav) {
+    await expect(page.getByTestId("op-expenses")).toBeVisible(); // ya cargó el shell del operativo
+    const menu = page.getByTestId("topbar-menu");
+    if (await menu.isVisible()) await menu.click(); // 390 px: la navegación vive en el cajón
+    await page.getByRole("link", { name: nav }).first().click();
+  }
+  // UI-PERSONAL: el formulario vive en un Dialog que se abre con la primaria de la pantalla.
+  if (create) await page.getByTestId(create).click();
 }
 
 for (const s of [
-  { name: "Egresos", path: "/egresos", nav: null as string | null, button: "expense-receipt-pick", generic: "Error subiendo comprobante" },
+  { name: "Egresos", path: "/egresos", nav: null as string | null, create: "expense-create" as string | null, button: "expense-receipt-pick",
+    generic: "No pudimos subir el archivo", badType: "Ese tipo de archivo no se acepta. Usa JPG, PNG, WEBP o PDF." },
   // "/comunicados" también existe en el grupo del condómino: se entra por la navegación del operativo.
-  { name: "Comunicados", path: "/egresos", nav: "Comunicados", button: "announcement-attachment-pick", generic: "Error subiendo archivo" },
+  { name: "Comunicados", path: "/egresos", nav: "Comunicados", create: "announcement-create" as string | null, button: "announcement-attachment-pick",
+    generic: "No pudimos subir el archivo", badType: "Ese tipo de archivo no se acepta. Usa JPG, PNG, WEBP o PDF." },
 ]) {
   test(`${s.name}: 403 al subir → Toast con el motivo, sin el error genérico`, async ({ page }) => {
     await login(page, "OPERATIVO");
@@ -41,7 +46,7 @@ for (const s of [
     await mockApi(page, operatorApi({
       "POST /files": (route) => { posts.push(route.request().url()); return route.fulfill({ status: 403, json: { error: "forbidden" } }); },
     }));
-    await open(page, s.path, s.nav);
+    await open(page, s.path, s.nav, s.create);
     await expect(page.getByTestId(s.button)).toBeVisible();
     await pick(page, s.button);
 
@@ -54,10 +59,10 @@ for (const s of [
   test(`${s.name}: otros errores de subida conservan su mensaje (sin Toast de tareas)`, async ({ page }) => {
     await login(page, "OPERATIVO");
     await mockApi(page, operatorApi({ "POST /files": { status: 400, body: { error: "bad_type" } } }));
-    await open(page, s.path, s.nav);
+    await open(page, s.path, s.nav, s.create);
     await pick(page, s.button);
 
-    await expect(page.getByText(`${s.generic}: Tipo de archivo no permitido`, { exact: false })).toBeVisible();
+    await expect(page.getByText(s.badType, { exact: false })).toBeVisible();
     await expect(page.getByText(MSG)).toHaveCount(0);
   });
 }

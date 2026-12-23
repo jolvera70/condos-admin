@@ -4,7 +4,7 @@
  */
 import { Ionicons } from "@expo/vector-icons";
 import React, { createContext, useCallback, useContext, useRef, useState } from "react";
-import { Modal, Platform, Pressable, Text, View } from "react-native";
+import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { Button, webFocus } from "./Button";
 import { Skeleton } from "./DataDisplay";
 import { FeedbackTone, color, layout, radius, shadow, space, type } from "../tokens";
@@ -91,19 +91,24 @@ export function LoadingState({ variant = "list", rows = 4, testID }: { variant?:
 }
 
 /* ---------------- Dialog ---------------- */
-export function Dialog({ visible, title, children, onClose, primary, secondary, destructive, testID }: {
+export function Dialog({ visible, title, children, onClose, primary, secondary, destructive, testID, scrollable }: {
   visible: boolean; title: string; children?: React.ReactNode; onClose: () => void;
   primary?: { label: string; onPress: () => void; loading?: boolean; disabled?: boolean; testID?: string };
   secondary?: { label: string; onPress: () => void; testID?: string };
   destructive?: boolean; testID?: string;
+  /** UI-PERSONAL: formularios largos; el contenido se desplaza y título y botones quedan fijos. */
+  scrollable?: boolean;
 }) {
+  // UI-PERSONAL / UI-USUARIOS (10): sin animación de salida, por la misma razón que Menu (abajo): un Modal que se
+  // desmonta tarde devuelve el foco al botón que lo abrió y se lo quita al Dialog que ya está abierto.
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: color.bg.overlay, alignItems: "center", justifyContent: "center", padding: space[4] }}>
         <View testID={testID} accessibilityRole={"dialog" as any} aria-modal aria-label={title}
-          style={[{ width: 520, maxWidth: "100%", backgroundColor: color.bg.surface, borderRadius: radius.xl, padding: space[6], gap: space[4] }, floating("lg")]}>
+          style={[{ width: 520, maxWidth: "100%", maxHeight: "100%", backgroundColor: color.bg.surface, borderRadius: radius.xl, padding: space[6], gap: space[4] }, floating("lg")]}>
           <Text accessibilityRole="header" style={[type.h2, { color: color.text.primary }]}>{title}</Text>
-          {typeof children === "string" ? <Text style={[type.body, { color: color.text.secondary }]}>{children}</Text> : children}
+          {typeof children === "string" ? <Text style={[type.body, { color: color.text.secondary }]}>{children}</Text>
+            : scrollable ? <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: space[1] }}>{children}</ScrollView> : children}
           {(primary || secondary) && (
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2], flexWrap: "wrap" }}>
               {secondary && <Button testID={secondary.testID} label={secondary.label} onPress={secondary.onPress} variant="ghost" />}
@@ -128,8 +133,11 @@ export function Menu({ visible, onClose, header, items, testID, anchor = "top-ri
   const pos = at ? { top: at.top, left: at.left }
     : anchor === "sheet" ? { bottom: 0, left: 0, right: 0, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: space[4] }
       : anchor === "top-right" ? { top: 60, right: space[3] } : anchor === "top-left" ? { top: 112, left: space[3] } : { bottom: 76, left: space[3] };
+  // UI-PERSONAL: sin animación de salida. Con "fade" el Modal del menú se desmontaba ~300 ms después de cerrarse y, al
+  // desmontarse, react-native-web devolvía el foco al botón que lo abrió: si en ese momento ya estaba abierto el Dialog
+  // de la acción elegida, el foco salía del campo que se estaba escribiendo y lo tecleado se perdía.
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={{ flex: 1 }}>
         {/* S8-01: el fondo que cierra es HERMANO del menú (no lo envuelve): sin controles anidados (axe nested-interactive). */}
         <Pressable style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} onPress={onClose}

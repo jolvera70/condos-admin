@@ -1,19 +1,21 @@
 // app/(operator)/index.tsx
 // S5-02 (ARQ-29): inicio del operativo migrado a @/theme (sin colores literales, sin emojis, contraste AA).
+// UI-PERSONAL: selector de condominio compartido (OC-5); sin "Avisos" ni "Más opciones" que llevaban a Configuración (OC-2).
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import Head from "expo-router/head";
 import React, { useCallback, useEffect, useState } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import {
-  Button, Card, EmptyState, IconButton, KpiCard, LoadingState, Menu, PageHeader, Screen,
+  Button, Card, EmptyState, KpiCard, LoadingState, PageHeader, Screen,
   color, layout, radius, space, timeAgo, type, webFocus,
 } from "@/theme";
 import { apiAuth } from "../../lib/api";
 import { currentPeriod } from "../../lib/billingStats";
 import { useApp } from "../../lib/store";
+import { OperatorBoardPicker } from "../../components/operator/OperatorBoardPicker";
+import { useOperatorBoards } from "../../components/operator/useOperatorBoards";
 
-type Board = { id: string; name: string };
 type Task = { id: string; boardId: string; title: string; status: string; createdAt?: string };
 
 const ISSUE_ICONS: (keyof typeof Ionicons.glyphMap)[] = ["water-outline", "bulb-outline", "lock-closed-outline", "leaf-outline", "construct-outline"];
@@ -39,34 +41,16 @@ export default function OperatorDashboard() {
   const orgId = (me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "";
   const shortName = me?.email ? me.email.split("@")[0] : "";
 
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [boardId, setBoardId] = useState("");
-  const [boardPickerOpen, setBoardPickerOpen] = useState(false);
-  const [loadingBoards, setLoadingBoards] = useState(true);
+  // UI-PERSONAL (OC-5): el mismo condominio que eligió en las demás pantallas del operativo.
+  const ob = useOperatorBoards();
+  const boards = ob.boards;
+  const boardId = ob.boardId;
+  const loadingBoards = ob.loading;
 
   const [openTasks, setOpenTasks] = useState<Task[]>([]);
   const [pendingChargesCount, setPendingChargesCount] = useState<number | null>(null);
   const [collectionPct, setCollectionPct] = useState<number | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-
-  useEffect(() => {
-    if (!orgId) return;
-    (async () => {
-      setLoadingBoards(true);
-      try {
-        const raw = await apiAuth(`/board/boards?page=0&size=1000&orgId=${encodeURIComponent(orgId)}`, "GET");
-        const list = Array.isArray(raw) ? raw : raw?.content ?? [];
-        const arr: Board[] = list.map((b: any) => ({ id: String(b.id), name: String(b.name ?? b.id) }));
-        setBoards(arr);
-        if (arr.length && !boardId) setBoardId(arr[0].id);
-      } catch (e: any) {
-        console.warn("[OperatorDashboard] falló board/boards", e?.status ?? "", e?.message ?? e);
-      } finally {
-        setLoadingBoards(false);
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId]);
 
   const load = useCallback(async () => {
     if (!orgId || !boardId) return;
@@ -131,7 +115,6 @@ export default function OperatorDashboard() {
     }
   };
 
-  const selectedBoardName = boards.find((b) => b.id === boardId)?.name ?? "—";
   const busy = loadingBoards || loadingDetail;
 
   return (
@@ -139,27 +122,14 @@ export default function OperatorDashboard() {
       <Head><title>Inicio · condomina</title></Head>
       <PageHeader
         title={`Hola${shortName ? `, ${shortName}` : ""}`}
-        subtitle={`${boards.length} ${boards.length === 1 ? "condominio asignado" : "condominios asignados"}`}
-        actions={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-            {boards.length > 0 && (
-              <Button testID="operator-board-picker" icon="home-outline" variant="secondary" label={selectedBoardName}
-                accessibilityLabel={`Condominio: ${selectedBoardName}${boards.length > 1 ? ". Cambiar" : ""}`}
-                onPress={() => boards.length > 1 && setBoardPickerOpen(true)} />
-            )}
-            <IconButton icon="notifications-outline" accessibilityLabel="Avisos" onPress={() => router.push("/(operator)/configuracion" as any)} />
-            <IconButton icon="ellipsis-horizontal" accessibilityLabel="Más opciones" onPress={() => router.push("/(operator)/configuracion" as any)} />
-          </View>
-        }
+        subtitle={`${boards.length} ${boards.length === 1 ? "condominio" : "condominios"}`}
+        actions={<OperatorBoardPicker ob={ob} />}
       />
-
-      <Menu visible={boardPickerOpen} onClose={() => setBoardPickerOpen(false)} testID="operator-board-menu"
-        items={boards.map((b) => ({ label: b.name, icon: b.id === boardId ? "checkmark" : "business-outline", onPress: () => { setBoardId(b.id); setBoardPickerOpen(false); } }))} />
 
       {busy ? (
         <Card><LoadingState variant="cards" rows={3} /></Card>
       ) : boards.length === 0 ? (
-        <Card><EmptyState icon="business-outline" title="Aún no tienes condominios asignados" description="Cuando tu empresa te asigne un condominio, aquí verás sus pendientes." /></Card>
+        <Card><EmptyState testID="op-no-boards" icon="business-outline" title="Aún no hay condominios" description="Cuando la administración dé de alta un condominio, aparecerá aquí." /></Card>
       ) : (
         <View style={{ gap: space[6] }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>

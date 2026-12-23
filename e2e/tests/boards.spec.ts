@@ -191,7 +191,7 @@ test("UI-CONDOMINIOS (5): menú del ADMINISTRADOR con 10 opciones y 'Reporte par
   const a = api({ "GET /board/boards/*/work-report": { body: {} } });
   await open(page, a.map);
   await openBoardMenu(page, T);
-  expect(await menuTexts(page)).toEqual(["Tareas", "Cuotas y pagos", "Reporte para el comité", "Unidades", "Egresos", "Comunicados", "Amenidades",
+  expect(await menuTexts(page)).toEqual(["Tareas", "Cuotas y pagos", "Reporte para el comité", "Unidades", "Egresos", "Comunicados", "Áreas comunes",
     "Datos de pago", "Editar", "Archivar"]);
   await expect(page.getByTestId(`board-activate-${T}`)).toHaveCount(0);
   await page.getByTestId(`board-go-report-${T}`).click();

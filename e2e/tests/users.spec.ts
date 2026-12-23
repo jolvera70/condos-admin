@@ -282,14 +282,18 @@ test("UI-USUARIOS (10): editar solo el correo no hace PUT; 409 deja el Dialog ab
 
   // nombre y correo: primero el PUT con {fullName} sin email, luego el PATCH; el 409 dice qué sí se guardó
   await page.getByTestId("user-edit-name").fill("Pedro Ramírez Luna");
+  // CI (UI-USUARIOS 10): el guardado parcial dispara onPartial → GET /user/users. Se espera esa recarga antes de
+  // seguir, para no teclear mientras la lista se vuelve a pintar.
+  const reload = page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/user/users"));
   await page.getByTestId("user-edit-submit").click();
   await expect(page.getByTestId("user-edit-dialog")).toContainText("Se guardó el nombre, pero no el correo: ya lo usa otra cuenta.");
+  await reload;
   expect(a.calls.slice(1).map((c) => `${c.method} ${c.path}`)).toEqual(["PUT /user/users/u3", "PATCH /auth/users/u3/email"]);
   expect(a.calls[1].body).toEqual({ fullName: "Pedro Ramírez Luna" });
 
   // contraseña débil: error antes de cualquier petición
   const before = a.calls.length;
-  await page.getByTestId("user-edit-password-toggle").click();
+  await page.getByTestId("user-edit-reset-password").click();
   await page.getByTestId("user-edit-password").fill("corta");
   await page.getByTestId("user-edit-password").blur();
   await expect(page.getByTestId("user-edit-dialog")).toContainText("al menos 10 caracteres");
@@ -297,6 +301,11 @@ test("UI-USUARIOS (10): editar solo el correo no hace PUT; 409 deja el Dialog ab
   await page.getByTestId("user-edit-password").fill("");
   emailStatus = 204;
   await settled(page);
+  // Antes de guardar: los campos conservan lo escrito y el botón está habilitado (en CI quedó deshabilitado).
+  await expect(page.getByTestId("user-edit-password")).toHaveValue("");
+  await expect(page.getByTestId("user-edit-name")).toHaveValue("Pedro Ramírez Luna");
+  await expect(page.getByTestId("user-edit-email")).toHaveValue("pedro.r@example.test");
+  await expect(page.getByTestId("user-edit-submit")).toBeEnabled();
   await assertDodVisual(page);
   await page.getByTestId("user-edit-submit").click();
   await expect(page.getByTestId("toast")).toContainText("Cambios guardados");
