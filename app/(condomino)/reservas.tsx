@@ -2,7 +2,7 @@
 // el shell (OC-6) y sus reservaciones. Pestañas "Reservar" (rejilla de áreas con sus reglas) y "Mis reservas" (solo
 // de esa unidad: próximas y, plegadas, anteriores y canceladas). Reservar y cambiar en ReservationDialog; cancelar con
 // confirmación. Fechas de negocio en CDMX. D-6 por fuente.
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import {
@@ -17,6 +17,8 @@ import {
   type AmenityDto, type ReservationDto, amenityRules, dayLabel, reservationDisplayStatus, splitMyReservations, timeRangeLabel,
 } from "../../lib/amenities";
 import type { MyUnit } from "../../lib/condomino";
+import { landingRouteFor } from "../../lib/roles";
+import { useApp } from "../../lib/store";
 import { useSource } from "../../lib/useSource";
 
 type Tab = "book" | "mine";
@@ -178,6 +180,9 @@ function Reservations({ unit }: { unit: MyUnit }) {
 }
 
 export default function ReservasCondomino() {
+  // S11-07 (ARQ-60b): la URL vieja del operativo (`/reservas`) lo lleva a la suya.
+  const { me } = useApp();
+  if (me && landingRouteFor(me) === "/(operator)") return <Redirect href={"/operativo/reservas" as any} />;
   return (
     <CondominoScreen testID="co-reservations" title="Reservas" subtitle="Áreas comunes de tu condominio">
       {(unit) => <Reservations key={unit.id} unit={unit} />}

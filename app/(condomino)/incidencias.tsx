@@ -2,7 +2,7 @@
 // unidad elegida en el shell (OC-6; antes un selector local que arrancaba en `units[0]` y la lista de toda la org).
 // Pestañas Abiertas / Cerradas, detalle con fotos en un Dialog, reportar y editar en Dialogs. D-6: un error al cargar
 // se ve como error, nunca como "sin reportes".
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { Button, Card, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, Tabs, color, incidentStatus, space, timeAgo, type, useToast } from "@/theme";
@@ -11,6 +11,8 @@ import { IncidentDetailDialog, IncidentFormDialog } from "../../components/incid
 import { apiAuth } from "../../lib/api";
 import type { MyUnit } from "../../lib/condomino";
 import { type IncidentDto, incidentsOfBoard, isOpenIncident } from "../../lib/incidents";
+import { landingRouteFor } from "../../lib/roles";
+import { useApp } from "../../lib/store";
 import { useSource } from "../../lib/useSource";
 
 type Tab = "open" | "closed";
@@ -86,6 +88,9 @@ function Incidents({ unit }: { unit: MyUnit }) {
 }
 
 export default function IncidenciasCondomino() {
+  // S11-07 (ARQ-60b): la URL vieja del operativo (`/incidencias`) lo lleva a la suya.
+  const { me } = useApp();
+  if (me && landingRouteFor(me) === "/(operator)") return <Redirect href={"/operativo/incidencias" as any} />;
   return (
     <CondominoScreen testID="co-incidents" title="Incidencias" subtitle="Reporta fallas de las áreas comunes o de tu unidad">
       {(unit) => <Incidents key={unit.id} unit={unit} />}

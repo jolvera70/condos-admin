@@ -80,12 +80,12 @@ components/units/ResidentsDialog.tsx
 lib/units.ts
 app/(operator)/unidades.tsx
 app/(company)/board-units.tsx
-app/(operator)/incidencias.tsx
+app/(operator)/operativo/incidencias.tsx
 components/amenities/CommonAreasView.tsx
 components/amenities/AmenityFormDialog.tsx
 components/amenities/BoardReservationsTable.tsx
 lib/amenities.ts
-app/(operator)/reservas.tsx
+app/(operator)/operativo/reservas.tsx
 app/(company)/board-amenities.tsx
 app/(company)/board-reservations.tsx
 # UI-CONDOMINO (ui-op-cond.md, PR 2): pantallas del condómino
