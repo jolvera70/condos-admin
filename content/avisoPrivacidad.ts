@@ -133,10 +133,23 @@ export function splitPlaceholders(text: string): { text: string; placeholder: bo
   return out;
 }
 
+/**
+ * S12-06 (S12-REV-08): texto ÚNICO de la casilla de aceptación (PrivacyGate y definir contraseña por invitación):
+ * consentimiento expreso para los datos financieros (Diseño §3.5).
+ */
+export const PRIVACY_CONSENT_LABEL = "He leído y acepto el Aviso de privacidad, incluido el tratamiento de mis datos financieros para cobranza y pagos.";
+
 /** ¿Este usuario debe aceptar el aviso? SUPERADMIN (operador de la plataforma) queda exento. */
-export function needsPrivacyAcceptance(me: { roles?: string[]; orgs?: { role?: string }[]; privacy?: { acceptedVersion?: string | null } | null } | null | undefined): boolean {
+export function needsPrivacyAcceptance(me: { roles?: string[]; orgs?: { role?: string }[]; privacy?: { acceptedVersion?: string | null; currentVersion?: string | null; required?: boolean } | null } | null | undefined): boolean {
   if (!me) return false;
   const roles = [...(me.roles ?? []), ...(me.orgs ?? []).map((o) => o.role ?? "")];
   if (roles.includes("SUPERADMIN")) return false;
-  return me.privacy?.acceptedVersion !== PRIVACY_VERSION;
+  // S12-06 (S12-REV-02): manda el servidor (versión vigente y `required`); la constante local solo es respaldo.
+  if (typeof me.privacy?.required === "boolean") return me.privacy.required;
+  return me.privacy?.acceptedVersion !== currentPrivacyVersion(me);
+}
+
+/** Versión vigente del aviso: la que publica el servidor en /auth/me; si no viene, la del texto empaquetado. */
+export function currentPrivacyVersion(me: { privacy?: { currentVersion?: string | null } | null } | null | undefined): string {
+  return me?.privacy?.currentVersion || PRIVACY_VERSION;
 }

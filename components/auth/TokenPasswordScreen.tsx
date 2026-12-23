@@ -9,7 +9,7 @@ import Head from "expo-router/head";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Text, View } from "react-native";
 import { AuthLayout, AuthStatus, TextLink } from "@/components/auth/AuthLayout";
-import { PRIVACY_VERSION } from "@/content/avisoPrivacidad";
+import { PRIVACY_CONSENT_LABEL, PRIVACY_VERSION } from "@/content/avisoPrivacidad";
 import { api } from "@/lib/api";
 import { AuthStorage } from "@/lib/auth";
 import { forgetToken, passwordServerMessage, readTokenFromHash, setLoginNotice } from "@/lib/authFlow";
@@ -201,7 +201,7 @@ export function TokenPasswordScreen({ mode }: { mode: Mode }) {
           onSubmitEditing={submit} returnKeyType="go" />
         {mode === "invite" && (
           <View style={{ gap: space[1] }}>
-            <Checkbox testID="set-password-privacy" checked={privacy} onChange={setPrivacy} label="He leído y acepto el Aviso de privacidad" />
+            <Checkbox testID="set-password-privacy" checked={privacy} onChange={setPrivacy} label={PRIVACY_CONSENT_LABEL} />
             <TextLink testID="set-password-privacy-link" label="Leer el Aviso de privacidad" icon="open-outline" onPress={openPrivacy} />
           </View>
         )}

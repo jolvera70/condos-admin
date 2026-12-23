@@ -1,6 +1,6 @@
 /** S12-02/03/04: invitación (estado y filtro), enlace con token en el fragmento y aviso de privacidad. */
 import {
-  PRIVACY_SECTIONS, PRIVACY_VERSION, isDraftVersion, needsPrivacyAcceptance, privacyText, splitPlaceholders,
+  PRIVACY_SECTIONS, PRIVACY_VERSION, currentPrivacyVersion, isDraftVersion, needsPrivacyAcceptance, privacyText, splitPlaceholders,
 } from "../../content/avisoPrivacidad";
 import { forgetToken, passwordServerMessage, readTokenFromHash, setLoginNotice, setPrefillEmail, takeLoginNotice, takePrefillEmail } from "../authFlow";
 import { PASSWORD_TOO_LONG } from "../passwordPolicy";
@@ -104,5 +104,12 @@ describe("S12-04: aviso de privacidad", () => {
     expect(needsPrivacyAcceptance({ roles: ["ADMINISTRADOR"], privacy: { acceptedVersion: PRIVACY_VERSION } })).toBe(false);
     expect(needsPrivacyAcceptance({ orgs: [{ role: "SUPERADMIN" }] })).toBe(false);
     expect(needsPrivacyAcceptance(null)).toBe(false);
+    // S12-06 (S12-REV-02): manda el servidor (required / currentVersion)
+    expect(needsPrivacyAcceptance({ roles: ["ADMINISTRADOR"], privacy: { acceptedVersion: PRIVACY_VERSION, required: true } })).toBe(true);
+    expect(needsPrivacyAcceptance({ roles: ["ADMINISTRADOR"], privacy: { acceptedVersion: "x", required: false } })).toBe(false);
+    expect(needsPrivacyAcceptance({ roles: ["CONDOMINO"], privacy: { acceptedVersion: PRIVACY_VERSION, currentVersion: "2027-02-nueva" } })).toBe(true);
+    expect(needsPrivacyAcceptance({ orgs: [{ role: "SUPERADMIN" }], privacy: { acceptedVersion: null, required: true } })).toBe(false);
+    expect(currentPrivacyVersion({ privacy: { currentVersion: "2027-02-nueva" } })).toBe("2027-02-nueva");
+    expect(currentPrivacyVersion(null)).toBe(PRIVACY_VERSION);
   });
 });

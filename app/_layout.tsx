@@ -1,19 +1,20 @@
 // app/_layout.tsx (extracto)
 import { PrivacyGate } from "@/components/privacy/PrivacyGate";
 import { needsPrivacyAcceptance } from "@/content/avisoPrivacidad";
-import { api } from "@/lib/api";
+import { api, apiAuth } from "@/lib/api";
 import { AuthStorage } from "@/lib/auth";
 import { landingRouteFor } from "@/lib/roles";
 import { useApp } from "@/lib/store";
-import { ToastProvider } from "@/theme";
+import { Button, ErrorState, LoadingState, ToastProvider, color, space } from "@/theme";
 import { FONT_LOAD_TIMEOUT_MS, interFonts } from "@/theme/fonts";
 import { useFonts } from "expo-font";
 import { Slot, useRouter, useSegments } from "expo-router";
 import Head from "expo-router/head";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { View } from "react-native";
 
 export default function RootLayout() {
-  const { token, me, setToken, setMe, logout } = useApp();
+  const { token, me, privacyRequired, setToken, setMe, logout } = useApp();
   const [boot, setBoot] = useState(false);
   // S3-02: Inter empaquetada. No se espera más de FONT_LOAD_TIMEOUT_MS: si no carga, la UI sale con la
   // pila del sistema (cada familia en tokens.ts lleva el respaldo), nunca pantalla en blanco indefinida.
@@ -57,7 +58,12 @@ export default function RootLayout() {
 
   // S12-04: con sesión y sin aceptar la versión vigente del aviso, la app completa queda detrás de PrivacyGate
   // (SUPERADMIN exento). Las rutas públicas y de autenticación no se bloquean.
-  const gate = !!token && !inPublic && segments[0] !== "(auth)" && needsPrivacyAcceptance(me);
+  const inApp = !!token && !inPublic && segments[0] !== "(auth)";
+  // S12-06 (S12-REV-02): también si el servidor respondió 403 PRIVACY_NOT_ACCEPTED (token sin la versión vigente).
+  const gate = inApp && !!me && (needsPrivacyAcceptance(me) || privacyRequired);
+  // S12-06 (S12-REV-01): con token pero sin `me` nunca se muestra la app (no se sabría si debe aceptar el aviso):
+  // carga, o error con «Reintentar» / «Cerrar sesión».
+  const noMe = inApp && !me;
 
   const fontsReady = fontsLoaded || !!fontError || fontTimeout;
   return (
@@ -66,9 +72,44 @@ export default function RootLayout() {
       <Head><title>condomina</title></Head>
       {boot && fontsReady ? (
         <ToastProvider>
-          {gate ? <PrivacyGate /> : <Slot />}
+          {noMe ? <SessionRecovery /> : gate ? <PrivacyGate /> : <Slot />}
         </ToastProvider>
       ) : null}
     </>
+  );
+}
+
+/** S12-06 (S12-REV-01): sesión sin perfil (`/auth/me` no respondió): se vuelve a pedir o se cierra la sesión. */
+function SessionRecovery() {
+  const { token, setMe, logout } = useApp();
+  const [state, setState] = useState<"loading" | "error">("loading");
+  const load = useCallback(async () => {
+    setState("loading");
+    try {
+      const data = await apiAuth("/auth/me", "GET");
+      if (!data) throw new Error("sin me");
+      setMe(data);
+    } catch {
+      setState("error");
+    }
+  }, [setMe]);
+  useEffect(() => { if (token) load(); }, [token, load]);
+  const signOut = async () => {
+    await AuthStorage.clear();
+    logout();
+  };
+  return (
+    <View testID="session-recovery" style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: space[6], backgroundColor: color.bg.page }}>
+      <View style={{ width: "100%", maxWidth: 420, gap: space[3] }}>
+        {state === "loading" ? (
+          <LoadingState variant="fields" rows={2} testID="session-recovery-loading" />
+        ) : (
+          <>
+            <ErrorState testID="session-recovery-error" message="No pudimos cargar tu sesión." description="Revisa tu conexión e inténtalo de nuevo." onRetry={load} />
+            <Button testID="session-recovery-logout" variant="ghost" label="Cerrar sesión" icon="log-out-outline" onPress={signOut} />
+          </>
+        )}
+      </View>
+    </View>
   );
 }

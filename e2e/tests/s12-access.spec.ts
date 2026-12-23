@@ -7,6 +7,9 @@ import { assertDodVisual, login, mockApi, type ApiMap } from "../fixtures/harnes
 import { capture } from "../fixtures/staff";
 
 const TOKEN = "q".repeat(43);
+const RENEWED = d.testJwt("u-administrador-pv");
+// S12-06: el shell de la app (escritorio: cerrar sesión del menú lateral; móvil: menú de cuenta).
+const shell = (page: Page) => page.getByTestId("logout-button").or(page.getByTestId("account-menu-button"));
 const mobile = (page: Page) => (page.viewportSize()?.width ?? 1366) < 768;
 
 function recorder() {
@@ -197,7 +200,8 @@ test.describe("S12-04: aviso de privacidad", () => {
     const { calls, rec } = recorder();
     const map: ApiMap = {
       "GET /auth/me": (r: Route) => r.fulfill({ json: d.me("ADMINISTRADOR", "Ana Ruiz", { acceptedVersion: accepted }) }),
-      "POST /auth/me/privacy-acceptance": (r: Route) => { accepted = PRIVACY_VERSION; return rec(204)(r); },
+      // S12-06: la aceptación devuelve un token renovado (con la versión aceptada) que sustituye al guardado.
+      "POST /auth/me/privacy-acceptance": (r: Route) => { accepted = PRIVACY_VERSION; return rec(200, { token: RENEWED, acceptedVersion: PRIVACY_VERSION })(r); },
       "/board/boards": { body: { content: [] } },
       "/billing/summary": { body: {} },
       "/tenant": { body: { content: [] } },
@@ -213,6 +217,7 @@ test.describe("S12-04: aviso de privacidad", () => {
     await page.getByTestId("privacy-gate-accept").click();
     await expect(page.getByTestId("privacy-gate")).toHaveCount(0);
     expect(calls.find((c) => c.path === "/auth/me/privacy-acceptance")!.body).toEqual({ version: PRIVACY_VERSION });
+    expect(await page.evaluate(() => localStorage.getItem("jwt"))).toBe(RENEWED);
     // enlace al aviso en el shell (escritorio: pie; móvil: menú de cuenta)
     if (mobile(page)) {
       await page.getByTestId("account-menu-button").click();
@@ -242,5 +247,78 @@ test.describe("S12-04: aviso de privacidad", () => {
     await page.goto("/");
     await page.waitForTimeout(1500);
     await expect(page.getByTestId("privacy-gate")).toHaveCount(0);
+  });
+});
+
+test.describe("S12-06: el aviso no se salta (S12-REV-01/02)", () => {
+  test("login: si /auth/me falla no queda sesión ni se entra a la app; al reintentar entra (y pasa por la PrivacyGate)", async ({ page }) => {
+    let meFails = true;
+    const map: ApiMap = {
+      "POST /auth/login": { body: { token: d.testJwt("u-administrador"), orgId: d.ORG, roles: ["ADMINISTRADOR"] } },
+      "GET /auth/me": (r: Route) => meFails ? r.fulfill({ status: 500, json: { message: "detalle-interno" } })
+        : r.fulfill({ json: d.me("ADMINISTRADOR", "Ana Ruiz", { acceptedVersion: null }) }),
+      "/board/boards": { body: { content: [] } },
+      "/billing/summary": { body: {} },
+      "/tenant": { body: { content: [] } },
+    };
+    await mockApi(page, map);
+    await page.goto("/login");
+    await page.getByTestId("login-email").fill("ana@example.test");
+    await page.getByTestId("login-password").fill("x".repeat(12));
+    await page.getByTestId("login-submit").click();
+    await expect(page.getByTestId("login-error")).toContainText(/No pudimos conectar/);
+    await page.waitForTimeout(800);
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(shell(page)).toHaveCount(0);
+    await expect(page.getByTestId("privacy-gate")).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("jwt"))).toBeNull();
+    // al recargar tampoco hay sesión
+    await page.reload();
+    await expect(page.getByTestId("login-email")).toBeVisible();
+    meFails = false;
+    await page.getByTestId("login-email").fill("ana@example.test");
+    await page.getByTestId("login-password").fill("x".repeat(12));
+    await page.getByTestId("login-submit").click();
+    await expect(page.getByTestId("privacy-gate")).toBeVisible();
+    await expect(shell(page)).toHaveCount(0);
+  });
+
+  test("403 PRIVACY_NOT_ACCEPTED de una API de negocio → PrivacyGate; aceptar renueva el token y la app sigue", async ({ page }) => {
+    await login(page, "ADMINISTRADOR");
+    let renewed = false;
+    const { calls, rec } = recorder();
+    const blocked = (json: unknown) => (r: Route) => renewed ? r.fulfill({ json })
+      : r.fulfill({ status: 403, json: { code: "PRIVACY_NOT_ACCEPTED", message: "PRIVACY_NOT_ACCEPTED", status: 403 } });
+    await mockApi(page, {
+      // /me dice que ya aceptó (p. ej. en otro dispositivo), pero el token no lleva la versión: el servidor manda.
+      "GET /auth/me": { body: { ...d.me("ADMINISTRADOR", "Ana Ruiz"), privacy: { acceptedVersion: PRIVACY_VERSION, currentVersion: PRIVACY_VERSION, required: false } } },
+      "POST /auth/me/privacy-acceptance": (r: Route) => { renewed = true; return rec(200, { token: RENEWED, acceptedVersion: PRIVACY_VERSION })(r); },
+      "/board/boards": blocked({ content: [] }),
+      "/billing/summary": blocked({}),
+      "/tenant": blocked({ content: [] }),
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("privacy-gate")).toBeVisible();
+    await expect(shell(page)).toHaveCount(0);
+    await page.getByTestId("privacy-gate-check").click();
+    await page.getByTestId("privacy-gate-accept").click();
+    await expect(page.getByTestId("privacy-gate")).toHaveCount(0);
+    await expect(shell(page).first()).toBeVisible();
+    expect(calls.find((c) => c.path === "/auth/me/privacy-acceptance")!.body).toEqual({ version: PRIVACY_VERSION });
+    expect(await page.evaluate(() => localStorage.getItem("jwt"))).toBe(RENEWED);
+  });
+
+  test("la versión vigente la da el servidor (/auth/me): se acepta esa, no la empaquetada", async ({ page }) => {
+    await login(page, "CONDOMINO");
+    const { calls, rec } = recorder();
+    await mockApi(page, {
+      "GET /auth/me": { body: { ...d.me("CONDOMINO", "Marta Ruiz"), privacy: { acceptedVersion: PRIVACY_VERSION, currentVersion: "2027-02-servidor", required: true } } },
+      "POST /auth/me/privacy-acceptance": rec(200, { token: RENEWED, acceptedVersion: "2027-02-servidor" }),
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("privacy-gate")).toContainText("Actualizamos nuestro aviso de privacidad");
+    await page.getByTestId("privacy-gate-check").click();
+    await page.getByTestId("privacy-gate-accept").click();
+    await expect.poll(() => calls.find((c) => c.path === "/auth/me/privacy-acceptance")?.body).toEqual({ version: "2027-02-servidor" });
   });
 });

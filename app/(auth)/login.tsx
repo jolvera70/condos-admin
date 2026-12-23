@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Keyboard, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { AuthLayout, TextLink } from "@/components/auth/AuthLayout";
 import { setPrefillEmail, takeLoginNotice } from "@/lib/authFlow";
-import { apiAuth, login } from "../../lib/api";
+import { api, login } from "../../lib/api";
 import { AuthStorage } from "../../lib/auth";
 import { landingRouteFor } from "../../lib/roles";
 import { useApp } from "../../lib/store";
@@ -71,11 +71,14 @@ export default function Login() {
     try {
       const res = await login(email.trim().toLowerCase(), password);
       if (!res?.token) throw Object.assign(new Error("sin token"), { status: 500 });
+      // S12-06 (S12-REV-01): primero /auth/me con el token en mano; la sesión (store y almacenamiento) se guarda solo
+      // si llegó `me`. Si /me falla no queda token: nunca se entra a la app sin pasar por la PrivacyGate.
+      const me = await api("/auth/me", "GET", undefined, res.token);
+      if (!me) throw Object.assign(new Error("sin me"), { status: 500 });
       // "Mantener mi sesión iniciada": desmarcada, el token no se persiste (solo vive en memoria).
       if (remember) await AuthStorage.set(res.token);
       else await AuthStorage.clear();
       setToken(res.token);
-      const me = await apiAuth("/auth/me", "GET");
       setMe(me);
       setPassword("");
       router.replace(landingRouteFor(me) as any);

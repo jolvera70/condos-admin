@@ -6,34 +6,44 @@ import React, { useState } from "react";
 import { Platform, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { DocumentLayout } from "@/components/auth/AuthLayout";
 import { PrivacyBody, PrivacyMeta } from "@/components/privacy/PrivacyDocument";
-import { PRIVACY_VERSION } from "@/content/avisoPrivacidad";
+import { PRIVACY_CONSENT_LABEL, currentPrivacyVersion } from "@/content/avisoPrivacidad";
 import { apiAuth } from "@/lib/api";
 import { AuthStorage } from "@/lib/auth";
 import { useApp } from "@/lib/store";
 import { Banner, Button, Card, Checkbox, Dialog, color, layout, shadow, space, type } from "@/theme";
 
 const raised: any = Platform.OS === "web" ? { boxShadow: shadow.md.web } : shadow.md.native;
-const CHECK_LABEL = "He leído y acepto el Aviso de privacidad, incluido el tratamiento de mis datos financieros para cobranza y pagos.";
 
 export function PrivacyGate() {
-  const { me, setMe, logout } = useApp();
+  const { me, setMe, setToken, setPrivacyRequired, logout } = useApp();
   const { width } = useWindowDimensions();
   const isMobile = width < layout.breakpointMobile;
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [decline, setDecline] = useState(false);
-  const updated = !!me?.privacy?.acceptedVersion;
+  const updated = !!me?.privacy?.acceptedVersion && me.privacy.acceptedVersion !== currentPrivacyVersion(me);
 
   const accept = async () => {
     if (!checked || busy) return;
     setBusy(true);
     setError(false);
     try {
-      await apiAuth("/auth/me/privacy-acceptance", "POST", { version: PRIVACY_VERSION });
+      // S12-06 (S12-REV-02): se acepta la versión vigente que publica el servidor; la respuesta trae un token renovado
+      // (con la versión aceptada, mismo vencimiento) que sustituye al actual, en memoria y, si estaba guardado, en disco.
+      const r: any = await apiAuth("/auth/me/privacy-acceptance", "POST", { version: currentPrivacyVersion(me) });
+      if (r?.token) {
+        if (await AuthStorage.get()) await AuthStorage.set(r.token);
+        setToken(r.token);
+      }
       const fresh = await apiAuth("/auth/me", "GET");
       setMe(fresh);
+      setPrivacyRequired(false);
     } catch (e: any) {
+      if (e?.status === 409) {
+        // El aviso cambió mientras estaba abierto: se recarga la versión vigente y se pide aceptar de nuevo.
+        try { setMe(await apiAuth("/auth/me", "GET")); } catch { /* el error de abajo basta */ }
+      }
       if (e?.status !== 401) setError(true);
     } finally {
       setBusy(false);
@@ -62,7 +72,7 @@ export function PrivacyGate() {
   const actions = (
     <View style={{ gap: space[3] }}>
       {error && <View testID="privacy-gate-error"><Banner tone="error" message="No pudimos guardar tu aceptación. Inténtalo de nuevo." /></View>}
-      <Checkbox testID="privacy-gate-check" checked={checked} onChange={setChecked} label={CHECK_LABEL} />
+      <Checkbox testID="privacy-gate-check" checked={checked} onChange={setChecked} label={PRIVACY_CONSENT_LABEL} />
       <View style={{ flexDirection: isMobile ? "column-reverse" : "row", justifyContent: "flex-end", gap: space[2] }}>
         <Button testID="privacy-gate-decline" variant="secondary" label="No acepto" onPress={() => setDecline(true)} fullWidth={isMobile} />
         <Button testID="privacy-gate-accept" label="Aceptar y continuar" loadingLabel="Guardando…" loading={busy} disabled={!checked}

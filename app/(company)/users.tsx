@@ -312,8 +312,9 @@ export default function CompanyUsers() {
     const columns = tab === "staff" ? [
       { key: "name", header: "Nombre", flex: 2.2, render: nameCell },
       { key: "role", header: "Rol", flex: 1.2, render: (p: PersonVm) => <RoleBadge role={p.role} /> },
-      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge person={p} /> },
-      { key: "boards", header: "Condominios", flex: 1.6, render: (p: PersonVm) => (
+      // S12-06 (S12-REV-07): ancho para «Invitación pendiente» en una línea a 1366.
+      { key: "status", header: "Estado", flex: 1.4, render: (p: PersonVm) => <StatusBadge person={p} /> },
+      { key: "boards", header: "Condominios", flex: 1.3, render: (p: PersonVm) => (
         <Text numberOfLines={2} style={[type.body, { color: boardsOf(p) === "—" ? color.text.muted : color.text.primary }]}>{boardsOf(p)}</Text>
       ) },
       { key: "actions", header: "Acciones", flex: 0.9, align: "right" as const, render: actionsCell },
@@ -323,7 +324,7 @@ export default function CompanyUsers() {
         <Text numberOfLines={1} style={[type.body, { color: p.unit ? color.text.primary : color.text.muted }]}>{p.unit?.boardName ?? "—"}</Text>
       ) },
       { key: "unit", header: "Unidad", flex: 1.1, render: unitCell },
-      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge person={p} /> },
+      { key: "status", header: "Estado", flex: 1.4, render: (p: PersonVm) => <StatusBadge person={p} /> },
       { key: "actions", header: "Acciones", flex: 0.9, align: "right" as const, render: actionsCell },
     ];
     return (
