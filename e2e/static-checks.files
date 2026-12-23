@@ -94,3 +94,4 @@ app/(condomino)/aprobaciones.tsx
 app/(condomino)/finanzas.tsx
 components/condomino/CondominoScreen.tsx
 lib/nav.ts
+app/(condomino)/comunicados.tsx
