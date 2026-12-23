@@ -95,3 +95,6 @@ app/(condomino)/finanzas.tsx
 components/condomino/CondominoScreen.tsx
 lib/nav.ts
 app/(condomino)/comunicados.tsx
+app/(condomino)/incidencias.tsx
+components/incidents/IncidentDialogs.tsx
+lib/incidents.ts
