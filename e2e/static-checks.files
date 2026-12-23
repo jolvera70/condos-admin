@@ -87,3 +87,10 @@ lib/amenities.ts
 app/(operator)/reservas.tsx
 app/(company)/board-amenities.tsx
 app/(company)/board-reservations.tsx
+# UI-CONDOMINO (ui-op-cond.md, PR 2): pantallas del condómino
+app/(condomino)/_layout.tsx
+app/(condomino)/actas.tsx
+app/(condomino)/aprobaciones.tsx
+app/(condomino)/finanzas.tsx
+components/condomino/CondominoScreen.tsx
+lib/nav.ts

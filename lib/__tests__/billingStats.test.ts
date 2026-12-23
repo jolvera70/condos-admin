@@ -61,3 +61,20 @@ describe("S6-02 rejectionText", () => {
     expect(rejectionText({ reconciliationStatus: "REJECTED", rejectionReason: "<b>x</b>" })).toBe("Motivo: <b>x</b>");
   });
 });
+
+/* UI-CONDOMINO CO-4: cobranza del condominio para el condómino. */
+import { collectionPercent, lastPeriods } from "../billingStats";
+describe("CO-4", () => {
+  it("últimos 12 meses desde el mes en curso en CDMX", () => {
+    const p = lastPeriods(new Date("2027-01-01T03:00:00Z")); // 31 dic 2026 21:00 CDMX
+    expect(p).toHaveLength(12);
+    expect(p[0]).toBe("2026-12");
+    expect(p[1]).toBe("2026-11");
+    expect(p[11]).toBe("2026-01");
+  });
+  it("porcentaje del servidor o calculado", () => {
+    expect(collectionPercent({ billed: 10000, collected: 7300, percentage: 73 })).toBe(73);
+    expect(collectionPercent({ billed: "10000.00", collected: "7300.00" })).toBeCloseTo(73);
+    expect(collectionPercent({ billed: 0, collected: 0 })).toBe(0);
+  });
+});
