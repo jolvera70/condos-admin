@@ -4,9 +4,32 @@ import { normalize } from "./boards";
 import { naturalCompare } from "./charges";
 
 export type UnitDto = {
-  id: string; identifier?: string | null; ownerName?: string | null; residentUserId?: string | null;
+  id: string; identifier?: string | null; ownerName?: string | null;
+  /** @deprecated S10-03: el primero de `residentUserIds`; solo para respuestas de un servidor previo. */
+  residentUserId?: string | null;
+  /** S10-03 (ARQ-68): personas con acceso a la unidad (máx. 4, mismos permisos). */
+  residentUserIds?: string[] | null;
   committeeMember?: boolean | null; status?: string | null;
 };
+
+/** S10-03: tope de personas con acceso por unidad (decisión de Jorge, 2026-12-22; lo valida el servidor con 409). */
+export const MAX_RESIDENTS = 4;
+
+/** Personas con acceso (lista nueva o, si el servidor es previo, el campo viejo). Nunca null. */
+export function residentIds(u: UnitDto | null | undefined): string[] {
+  if (!u) return [];
+  if (Array.isArray(u.residentUserIds)) return u.residentUserIds.filter(Boolean).map(String);
+  return u.residentUserId ? [String(u.residentUserId)] : [];
+}
+
+/** Texto de la columna "Acceso": "Sin acceso" o "n de 4". */
+export function accessLabel(u: UnitDto): string {
+  const n = residentIds(u).length;
+  return n === 0 ? "Sin acceso" : `${n} de ${MAX_RESIDENTS}`;
+}
+
+/** ¿Se puede dar acceso a una persona más? (unidad activa y con lugar) */
+export const canAddResident = (u: UnitDto) => u.status !== "INACTIVE" && residentIds(u).length < MAX_RESIDENTS;
 
 export const IDENTIFIER_MAX = 40;
 

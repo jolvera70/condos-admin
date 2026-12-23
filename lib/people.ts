@@ -4,6 +4,7 @@
 // Sin React, para probarla con Jest.
 import { Role, allowedRoleOptionsFor, highestRoleInOrg } from "./rbac";
 import { normalize } from "./boards";
+import { residentIds } from "./units";
 
 export type UserStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
 export type PersonDto = { id: string; fullName?: string | null; email?: string | null; roles?: string[]; orgs?: { orgId: string; role?: string | null; status?: string | null }[] };
@@ -54,13 +55,13 @@ export function canReactivate(me: any, orgId: string, status: UserStatus): boole
   return status === "ARCHIVED" && highestRoleInOrg(me, orgId) === "SUPERADMIN";
 }
 
-/** residentUserId → condominio y unidad, a partir de las unidades de cada condominio. */
+/** Persona con acceso (S10-03: cualquiera de `residentUserIds`) → condominio y unidad, a partir de las unidades de cada condominio. */
 export function unitIndex(boards: { id: string; name: string }[], unitsByBoard: Record<string, any[] | undefined>): Map<string, UnitInfo> {
   const map = new Map<string, UnitInfo>();
   for (const b of boards) {
     for (const u of unitsByBoard[b.id] ?? []) {
-      if (u?.residentUserId && !map.has(String(u.residentUserId))) {
-        map.set(String(u.residentUserId), { boardId: b.id, boardName: b.name, identifier: String(u.identifier ?? "").trim() });
+      for (const id of residentIds(u)) {
+        if (!map.has(id)) map.set(id, { boardId: b.id, boardName: b.name, identifier: String(u.identifier ?? "").trim() });
       }
     }
   }

@@ -16,9 +16,10 @@ export const boardList = [
 ];
 
 export const units = [
-  { id: "un1", boardId: T, orgId: d.ORG, identifier: "Casa 1", ownerName: "Lucía Pérez", residentUserId: "c1", committeeMember: true, status: "ACTIVE" },
-  { id: "un2", boardId: T, orgId: d.ORG, identifier: "Casa 2", ownerName: "Jorge Ruiz", status: "ACTIVE" },
-  { id: "un10", boardId: T, orgId: d.ORG, identifier: "Casa 10", status: "ACTIVE" },
+  // S10-03: Casa 1 con 2 personas con acceso (propietaria e inquilino); Casa 10 llena (4 de 4)
+  { id: "un1", boardId: T, orgId: d.ORG, identifier: "Casa 1", ownerName: "Lucía Pérez", residentUserId: "c1", residentUserIds: ["c1", "c2"], committeeMember: true, status: "ACTIVE" },
+  { id: "un2", boardId: T, orgId: d.ORG, identifier: "Casa 2", ownerName: "Jorge Ruiz", residentUserIds: [], status: "ACTIVE" },
+  { id: "un10", boardId: T, orgId: d.ORG, identifier: "Casa 10", residentUserId: "c3", residentUserIds: ["c3", "c4", "c5", "c6"], status: "ACTIVE" },
   { id: "un3", boardId: T, orgId: d.ORG, identifier: "Casa 3", ownerName: "Rosa Díaz", status: "INACTIVE" },
 ];
 
@@ -132,6 +133,8 @@ export function staffApi(role: d.Role, over: ApiMap = {}) {
     "PUT /board/units/*": rec(200, {}),
     "PATCH /board/units/*/status": rec(200, {}),
     "POST /user/users": rec(200, { id: "c-new" }),
+    "POST /board/units/*/residents": rec(200, {}),
+    "DELETE /board/units/*/residents/*": rec(200, {}),
     "POST /board/boards/*/announcements": rec(201, {}),
     "PATCH /board/announcements/*": rec(200, {}),
     "PATCH /board/announcements/*/archive": rec(200, {}),

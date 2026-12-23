@@ -1,6 +1,7 @@
 // components/units/ResidentAccessDialog.tsx — UI-PERSONAL V-1 (solo admin): crear la cuenta del condómino de una unidad.
 // Separa lo que antes iba mezclado con los datos de la unidad. Paso 1: POST /user/users (rol CONDOMINO, contraseña
-// temporal validada con passwordProblem, S3-17). Paso 2: PUT /board/units/{id} con residentUserId y committeeMember.
+// temporal validada con passwordProblem, S3-17). Paso 2 (S10-03): POST /board/units/{id}/residents con el id (hasta 4
+// personas por unidad; 409 si ya hay 4) y, solo para la primera persona y si se marcó, PUT con committeeMember.
 // Si falla el paso 2, "Reintentar" repite SOLO el paso 2 con el id ya creado. OC-REV-02: la cuenta creada y sin vincular se
 // recuerda por unidad (useRef del Dialog, que sigue montado al cerrarse) para que al reabrir no se repita el POST (409).
 import React, { useEffect, useRef, useState } from "react";
@@ -9,12 +10,12 @@ import { Banner, Checkbox, Dialog, TextField, color, space, type } from "@/theme
 import { apiAuth } from "../../lib/api";
 import { PASSWORD_HELP, passwordProblem } from "../../lib/passwordPolicy";
 import { emailProblem, fullNameProblem } from "../../lib/people";
-import type { UnitDto } from "../../lib/units";
+import { MAX_RESIDENTS, residentIds, type UnitDto } from "../../lib/units";
 
 const UNLINKED_MSG = "La cuenta ya se creó, pero falta vincularla a la unidad. Pulsa «Reintentar»; si cierras, podrás hacerlo después desde «Dar acceso».";
 
 export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
-  unit: UnitDto | null; orgId: string; onClose: () => void; onDone: () => void;
+  unit: UnitDto | null; orgId: string; onClose: () => void; onDone: (warning?: string) => void;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -34,6 +35,8 @@ export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
     setError(pending ? UNLINKED_MSG : null);
   }, [unit]);
 
+  const current = residentIds(unit).length;
+  const first = current === 0; // el comité es de la unidad: se pregunta solo al dar el primer acceso
   const cleanEmail = email.trim().toLowerCase();
   const problems = createdId ? {} : {
     name: fullNameProblem(name) ?? undefined,
@@ -70,17 +73,29 @@ export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
       return;
     }
     try {
-      await apiAuth(`/board/units/${encodeURIComponent(unit.id)}`, "PUT", {
-        identifier: unit.identifier, ownerName: unit.ownerName || undefined, residentUserId: userId, committeeMember: committee,
-      });
+      await apiAuth(`/board/units/${encodeURIComponent(unit.id)}/residents`, "POST", { userId });
       unlinked.current.delete(unit.id);
-      onDone();
     } catch (e: any) {
       console.warn("[ResidentAccessDialog] falló vincular la cuenta", e?.status ?? "");
-      setError(UNLINKED_MSG);
-    } finally {
+      setError(e?.status === 409 ? `La cuenta ya se creó, pero la unidad ya tiene ${MAX_RESIDENTS} personas con acceso. Quita a alguien y pulsa «Reintentar».`
+        : e?.status === 403 ? "No tienes permiso para dar acceso a esta unidad." : UNLINKED_MSG);
       setSaving(false);
+      return;
     }
+    if (first && committee) {
+      try {
+        await apiAuth(`/board/units/${encodeURIComponent(unit.id)}`, "PUT", {
+          identifier: unit.identifier, ownerName: unit.ownerName || undefined, committeeMember: true,
+        });
+      } catch (e: any) {
+        console.warn("[ResidentAccessDialog] falló marcar el comité", e?.status ?? "");
+        setSaving(false);
+        onDone("Acceso creado, pero no pudimos marcar el comité. Hazlo desde «Editar».");
+        return;
+      }
+    }
+    setSaving(false);
+    onDone();
   };
 
   return (
@@ -92,14 +107,21 @@ export function ResidentAccessDialog({ unit, orgId, onClose, onDone }: {
         <Text style={[type.body, { color: color.text.secondary }]}>
           Creamos la cuenta del condómino con una contraseña temporal. Compártela por un medio seguro: se le pedirá cambiarla al entrar.
         </Text>
+        {!first ? (
+          <Text testID="unit-access-slot" style={[type.body, { color: color.text.secondary }]}>
+            {`Será la persona ${Math.min(current + 1, MAX_RESIDENTS)} de ${MAX_RESIDENTS} con acceso a esta unidad, con los mismos permisos que las demás.`}
+          </Text>
+        ) : null}
         <TextField label="Nombre completo" required testID="unit-access-name" value={name} onChangeText={setName} onBlur={touch("name")}
           errorText={show("name")} maxLength={80} editable={!createdId} disabled={!!createdId} />
         <TextField label="Correo" kind="email" required testID="unit-access-email" value={email} onChangeText={setEmail} onBlur={touch("email")}
           errorText={show("email")} disabled={!!createdId} />
         <TextField label="Contraseña temporal" kind="password" required testID="unit-access-password" value={password} onChangeText={setPassword}
           onBlur={touch("password")} errorText={show("password")} helperText={PASSWORD_HELP} disabled={!!createdId} />
-        <Checkbox testID="unit-access-committee" checked={committee} onChange={setCommittee} label="Forma parte del comité de vigilancia"
-          description="Verá las finanzas del condominio con la etiqueta de comité." />
+        {first ? (
+          <Checkbox testID="unit-access-committee" checked={committee} onChange={setCommittee} label="Forma parte del comité de vigilancia"
+            description="Verá las finanzas del condominio con la etiqueta de comité." />
+        ) : null}
       </View>
     </Dialog>
   );

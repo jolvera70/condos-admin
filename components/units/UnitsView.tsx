@@ -1,6 +1,9 @@
 // components/units/UnitsView.tsx — UI-PERSONAL V-1 (ui-op-cond.md): unidades de un condominio, una sola vista con
 // `mode`. Una carga con includeInactive y pestañas Activas / Dadas de baja en el cliente; baja con confirmación y sin
 // volver a pedir la lista. Operativo: agregar y dar de baja / reactivar (OC-7). Admin: además editar y dar acceso.
+// S10-03 (ARQ-69): hasta 4 personas por unidad — columna "Acceso" ("Sin acceso" / "n de 4") con "Dar acceso" visible
+// cuando hay lugar, "Personas con acceso" (lista y "Quitar acceso") y, al agregar una unidad, el paso siguiente
+// "¿Quieres darle acceso al condómino ahora?".
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Text, View } from "react-native";
@@ -9,13 +12,14 @@ import {
   color, space, type, unitStatus, useToast, type MenuItem,
 } from "@/theme";
 import { ResidentAccessDialog } from "./ResidentAccessDialog";
+import { ResidentsDialog } from "./ResidentsDialog";
 import { UnitFormDialog } from "./UnitFormDialog";
 import { BoardForbidden } from "../boards/useBoardScope";
 import { ActionsButton, RowMenu, useRowMenu } from "../boards/RowMenu";
 import type { ViewHeader } from "../boards/ScopedScreen";
 import { apiAuth } from "../../lib/api";
 import { permsFor, type StaffMode } from "../../lib/staffPermissions";
-import { UnitDto, activeCountText, matchesUnit, sortUnits } from "../../lib/units";
+import { UnitDto, accessLabel, activeCountText, canAddResident, matchesUnit, residentIds, sortUnits } from "../../lib/units";
 import { useSource } from "../../lib/useSource";
 
 type Tab = "active" | "inactive";
@@ -33,8 +37,13 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
     return (Array.isArray(raw) ? raw : raw?.content ?? []).map((u: any) => ({ ...u, id: String(u.id) }));
   }, "units");
   const [local, setLocal] = useState<Record<string, string>>({});
-  React.useEffect(() => setLocal({}), [src.data]);
-  const all = useMemo(() => sortUnits((src.data ?? []).map((u) => (local[u.id] ? { ...u, status: local[u.id] } : u))), [src.data, local]);
+  const [localRes, setLocalRes] = useState<Record<string, string[]>>({}); // S10-03: personas tras quitar acceso, sin esperar la recarga
+  React.useEffect(() => { setLocal({}); setLocalRes({}); }, [src.data]);
+  const all = useMemo(() => sortUnits((src.data ?? []).map((u) => {
+    let v = local[u.id] ? { ...u, status: local[u.id] } : u;
+    if (localRes[u.id]) v = { ...v, residentUserIds: localRes[u.id] };
+    return v;
+  })), [src.data, local, localRes]);
   const active = all.filter((u) => u.status !== "INACTIVE");
   const inactive = all.filter((u) => u.status === "INACTIVE");
   const tab: Tab = params.tab === "inactive" && inactive.length > 0 ? "inactive" : "active";
@@ -46,6 +55,9 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
 
   const [form, setForm] = useState<{ editing: UnitDto | null } | null>(null);
   const [access, setAccess] = useState<UnitDto | null>(null);
+  const [peopleId, setPeopleId] = useState<string | null>(null);
+  const peopleUnit = peopleId ? all.find((u) => u.id === peopleId) ?? null : null;
+  const [justCreated, setJustCreated] = useState<UnitDto | null>(null);
   const [deactivating, setDeactivating] = useState<UnitDto | null>(null);
   const [busy, setBusy] = useState(false);
   const menu = useRowMenu<UnitDto>();
@@ -68,8 +80,11 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
   const menuItems = (u: UnitDto): MenuItem[] => {
     const items: MenuItem[] = [];
     if (perms.editUnit) items.push({ label: "Editar", icon: "create-outline", testID: `unit-edit-${u.id}`, onPress: () => setForm({ editing: u }) });
-    if (perms.residentAccess && !u.residentUserId && u.status !== "INACTIVE") {
-      items.push({ label: "Dar acceso al condómino", icon: "key-outline", testID: `unit-access-${u.id}`, onPress: () => setAccess(u) });
+    if (perms.residentAccess && canAddResident(u)) {
+      items.push({ label: "Dar acceso", icon: "key-outline", testID: `unit-access-${u.id}`, onPress: () => setAccess(u) });
+    }
+    if (perms.residentAccess && residentIds(u).length > 0) {
+      items.push({ label: "Personas con acceso", icon: "people-outline", testID: `unit-people-${u.id}`, onPress: () => setPeopleId(u.id) });
     }
     if (perms.unitStatus) {
       items.push(u.status === "INACTIVE"
@@ -78,7 +93,28 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
     }
     return items;
   };
-  const accessText = (u: UnitDto) => `${u.residentUserId ? "Con acceso" : "Sin acceso"}${mode === "admin" && u.residentUserId && u.committeeMember ? " · Comité" : ""}`;
+  const accessText = (u: UnitDto) => {
+    const n = residentIds(u).length;
+    return `${n ? `${accessLabel(u)} con acceso` : "Sin acceso"}${mode === "admin" && n && u.committeeMember ? " · Comité" : ""}`;
+  };
+  const accessCell = (u: UnitDto) => {
+    const n = residentIds(u).length;
+    const name = u.identifier || "la unidad";
+    return (
+      <View style={{ flexDirection: "row", gap: space[1], flexWrap: "wrap", alignItems: "center" }}>
+        {n === 0 ? <Badge size="sm" icon="person-outline" label="Sin acceso" testID={`unit-access-count-${u.id}`} />
+          : perms.residentAccess ? (
+            <Button testID={`unit-access-count-${u.id}`} label={accessLabel(u)} icon="key-outline" variant="ghost"
+              accessibilityLabel={`${accessLabel(u)} personas con acceso a ${name}. Ver personas`} onPress={() => setPeopleId(u.id)} />
+          ) : <Badge size="sm" tone="success" icon="key-outline" label={accessLabel(u)} testID={`unit-access-count-${u.id}`} />}
+        {mode === "admin" && n > 0 && u.committeeMember ? <Badge size="sm" tone="info" icon="shield-checkmark-outline" label="Comité" /> : null}
+        {perms.residentAccess && canAddResident(u) ? (
+          <Button testID={`unit-access-btn-${u.id}`} label="Dar acceso" variant="secondary"
+            accessibilityLabel={`Dar acceso a ${name}`} onPress={() => setAccess(u)} />
+        ) : null}
+      </View>
+    );
+  };
 
   const actionCell = (u: UnitDto) => {
     if (mode === "admin") return <ActionsButton menu={menu} rowKey={u.id} item={u} count={menuItems(u).length} label={u.identifier ?? "unidad"} testID={`unit-menu-${u.id}`} />;
@@ -116,12 +152,7 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
               columns={[
                 { key: "unit", header: "Unidad", flex: 1.2, render: (u) => <Text numberOfLines={1} style={[type.bodyStrong, { color: color.text.primary }]}>{u.identifier || "Sin identificador"}</Text> },
                 { key: "owner", header: "Propietario", flex: 1.6, render: (u) => <Text numberOfLines={1} style={[type.body, { color: u.ownerName ? color.text.primary : color.text.muted }]}>{u.ownerName || "Sin registrar"}</Text> },
-                { key: "access", header: "Acceso", flex: 1.6, render: (u) => (
-                  <View style={{ flexDirection: "row", gap: space[1], flexWrap: "wrap" }}>
-                    {u.residentUserId ? <Badge size="sm" tone="success" icon="key-outline" label="Con acceso" /> : <Badge size="sm" icon="person-outline" label="Sin acceso" />}
-                    {mode === "admin" && u.residentUserId && u.committeeMember ? <Badge size="sm" tone="info" icon="shield-checkmark-outline" label="Comité" /> : null}
-                  </View>
-                ) },
+                { key: "access", header: "Acceso", flex: 2.2, render: accessCell },
                 { key: "status", header: "Estado", flex: 1.1, render: (u) => <StatusBadge status={u.status} map={unitStatus} size="sm" testID={`unit-status-${u.id}`} /> },
                 { key: "action", header: "Acción", flex: 1.2, align: "right", render: actionCell },
               ]}
@@ -145,10 +176,27 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
       {body()}
       <RowMenu menu={menu} testID="unit-menu" items={menuItems} title={(u) => u.identifier || "Unidad"} subtitle={(u) => u.ownerName || "Sin propietario"} />
       <UnitFormDialog visible={!!form} editing={form?.editing ?? null} boardId={boardId} all={all} mode={mode} onClose={() => setForm(null)}
-        onSaved={(edited) => { setForm(null); toast.show(edited ? "Cambios guardados" : "Unidad agregada"); src.reload(); }} />
+        onSaved={(edited, created) => {
+          setForm(null); src.reload();
+          if (!edited && created && perms.residentAccess) setJustCreated(created); // S10-03: paso siguiente
+          else toast.show(edited ? "Cambios guardados" : "Unidad agregada");
+        }} />
       {perms.residentAccess ? (
-        <ResidentAccessDialog unit={access} orgId={orgId} onClose={() => setAccess(null)}
-          onDone={() => { const id = access?.identifier ?? "la unidad"; setAccess(null); toast.show(`Acceso creado para ${id}`); src.reload(); }} />
+        <>
+          <Dialog visible={!!justCreated} testID="unit-created-dialog" title="Unidad agregada" onClose={() => setJustCreated(null)}
+            primary={{ label: "Dar acceso", onPress: () => { const u = justCreated; setJustCreated(null); if (u) setAccess(u); }, testID: "unit-created-access" }}
+            secondary={{ label: "Ahora no", onPress: () => setJustCreated(null), testID: "unit-created-later" }}>
+            {`¿Quieres darle acceso al condómino de ${justCreated?.identifier ?? "la unidad"} ahora? También puedes hacerlo después con «Dar acceso».`}
+          </Dialog>
+          <ResidentAccessDialog unit={access} orgId={orgId} onClose={() => setAccess(null)}
+            onDone={(warning) => {
+              const id = access?.identifier ?? "la unidad"; setAccess(null);
+              toast.show(warning ?? `Acceso creado para ${id}`, warning ? "error" : undefined); src.reload();
+            }} />
+          <ResidentsDialog unit={access ? null : peopleUnit} orgId={orgId} onClose={() => setPeopleId(null)}
+            onAdd={(u) => setAccess(u)}
+            onChanged={(u) => { setLocalRes((m) => ({ ...m, [u.id]: residentIds(u) })); toast.show("Acceso retirado"); src.reload(); }} />
+        </>
       ) : null}
       <Dialog visible={!!deactivating} destructive testID="unit-deactivate-dialog" title={`¿Dar de baja ${deactivating?.identifier ?? "la unidad"}?`}
         onClose={() => setDeactivating(null)}
