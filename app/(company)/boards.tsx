@@ -116,8 +116,11 @@ export default function BoardsCompany() {
       items.push(
         { label: "Tareas", icon: "checkmark-done-outline", testID: `board-go-tasks-${b.id}`, onPress: close(() => go("/(company)/board-tasks", p)) },
         { label: "Cuotas y pagos", icon: "cash-outline", testID: `board-go-billing-${b.id}`, onPress: close(() => go("/(company)/board-billing", p)) },
-        { label: "Reporte para el comité", icon: "document-text-outline", testID: `board-go-report-${b.id}`,
+        // S11-06: con dos reportes para el comité, "para el comité" ya no distingue: trabajo y financiero.
+        { label: "Reporte de trabajo", icon: "document-text-outline", testID: `board-go-report-${b.id}`,
           onPress: close(() => go("/(company)/board-report", { ...p, from: range.from, to: range.to })) },
+        { label: "Reporte financiero", icon: "stats-chart-outline", testID: `board-go-finance-report-${b.id}`,
+          onPress: close(() => go("/(company)/board-finance-report", { ...p, period })) },
         { label: "Unidades", icon: "home-outline", testID: `board-go-units-${b.id}`, onPress: close(() => go("/(company)/board-units", p)) },
         { label: "Egresos", icon: "wallet-outline", testID: `board-go-expenses-${b.id}`, onPress: close(() => go("/(company)/board-expenses", p)) },
         { label: "Comunicados", icon: "megaphone-outline", testID: `board-go-announcements-${b.id}`, onPress: close(() => go("/(company)/board-announcements", p)) },

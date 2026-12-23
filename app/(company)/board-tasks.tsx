@@ -81,12 +81,12 @@ export default function BoardTasksScreen() {
     );
   }
 
-  // S8-03 (§D8.2): el reporte para el comité vive en su propia pantalla, por condominio y periodo.
+  // S8-03 (§D8.2) / S11-06: el reporte de trabajo para el comité vive en su propia pantalla, por condominio y periodo.
   const openReport = () => router.push({ pathname: "/(company)/board-report", params: { boardId, orgId, boardName: shownName } } as any);
   const newButton = (
     <View style={{ flexDirection: mobile ? "column" : "row", gap: space[2] }}>
       <Button testID="task-new" icon="add" label="Nueva tarea" onPress={() => setCreating(true)} fullWidth={mobile} />
-      <Button testID="task-report" variant="secondary" icon="document-text-outline" label="Reporte para el comité"
+      <Button testID="task-report" variant="secondary" icon="document-text-outline" label="Reporte de trabajo"
         onPress={openReport} fullWidth={mobile} />
     </View>
   );

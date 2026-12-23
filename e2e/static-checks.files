@@ -71,7 +71,7 @@ app/(company)/board-expenses.tsx
 components/announcements/AnnouncementsView.tsx
 components/announcements/AnnouncementCard.tsx
 components/announcements/AnnouncementFormDialog.tsx
-app/(operator)/comunicados.tsx
+app/(operator)/operativo/comunicados.tsx
 app/(company)/board-announcements.tsx
 components/units/UnitsView.tsx
 components/units/UnitFormDialog.tsx
@@ -80,12 +80,12 @@ components/units/ResidentsDialog.tsx
 lib/units.ts
 app/(operator)/unidades.tsx
 app/(company)/board-units.tsx
-app/(operator)/incidencias.tsx
+app/(operator)/operativo/incidencias.tsx
 components/amenities/CommonAreasView.tsx
 components/amenities/AmenityFormDialog.tsx
 components/amenities/BoardReservationsTable.tsx
 lib/amenities.ts
-app/(operator)/reservas.tsx
+app/(operator)/operativo/reservas.tsx
 app/(company)/board-amenities.tsx
 app/(company)/board-reservations.tsx
 # UI-CONDOMINO (ui-op-cond.md, PR 2): pantallas del condómino
@@ -102,3 +102,8 @@ lib/incidents.ts
 app/(condomino)/reservas.tsx
 components/amenities/ReservationDialog.tsx
 lib/amenities.ts
+# S11-06: reporte financiero mensual (administración y Finanzas del condómino)
+app/(company)/board-finance-report.tsx
+app/(condomino)/finanzas.tsx
+components/reports/FinanceReportView.tsx
+lib/financeReport.ts

@@ -2,7 +2,7 @@
 // unidad elegida en el shell (OC-6; antes un selector local que arrancaba en `units[0]` y la lista de toda la org).
 // Pestañas Abiertas / Cerradas, detalle con fotos en un Dialog, reportar y editar en Dialogs. D-6: un error al cargar
 // se ve como error, nunca como "sin reportes".
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { Button, Card, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, Tabs, color, incidentStatus, space, timeAgo, type, useToast } from "@/theme";
@@ -11,6 +11,8 @@ import { IncidentDetailDialog, IncidentFormDialog } from "../../components/incid
 import { apiAuth } from "../../lib/api";
 import type { MyUnit } from "../../lib/condomino";
 import { type IncidentDto, incidentsOfBoard, isOpenIncident } from "../../lib/incidents";
+import { landingRouteFor } from "../../lib/roles";
+import { useApp } from "../../lib/store";
 import { useSource } from "../../lib/useSource";
 
 type Tab = "open" | "closed";
@@ -21,10 +23,11 @@ function Incidents({ unit }: { unit: MyUnit }) {
   const params = useLocalSearchParams<{ tab?: string }>();
   const tab: Tab = params.tab === "closed" ? "closed" : "open";
   const src = useSource<IncidentDto[]>(`${unit.orgId}:${unit.boardId}`, async () => {
-    const raw: any = await apiAuth(`/board/tasks?orgId=${encodeURIComponent(unit.orgId)}&reportedBy=me&size=100&sortBy=createdAt&dir=DESC`, "GET");
+    // S11-02/S11-03: el servidor filtra por condominio y por las unidades de la persona (ya no las 100 de toda la org)
+    const raw: any = await apiAuth(`/board/tasks?orgId=${encodeURIComponent(unit.orgId)}&reportedBy=me&boardId=${encodeURIComponent(unit.boardId)}&size=100&sortBy=createdAt&dir=DESC`, "GET");
     return (Array.isArray(raw) ? raw : raw?.content ?? []).map((t: any) => ({ ...t, id: String(t.id) }));
   }, "incidencias reportadas");
-  const mine = useMemo(() => incidentsOfBoard(src.data ?? [], unit.boardId), [src.data, unit.boardId]);
+  const mine = useMemo(() => incidentsOfBoard(src.data ?? [], unit.boardId, unit.id), [src.data, unit.boardId, unit.id]);
   const open = mine.filter(isOpenIncident);
   const closed = mine.filter((t) => !isOpenIncident(t));
   const rows = tab === "closed" ? closed : open;
@@ -85,6 +88,9 @@ function Incidents({ unit }: { unit: MyUnit }) {
 }
 
 export default function IncidenciasCondomino() {
+  // S11-07 (ARQ-60b): la URL vieja del operativo (`/incidencias`) lo lleva a la suya.
+  const { me } = useApp();
+  if (me && landingRouteFor(me) === "/(operator)") return <Redirect href={"/operativo/incidencias" as any} />;
   return (
     <CondominoScreen testID="co-incidents" title="Incidencias" subtitle="Reporta fallas de las áreas comunes o de tu unidad">
       {(unit) => <Incidents key={unit.id} unit={unit} />}

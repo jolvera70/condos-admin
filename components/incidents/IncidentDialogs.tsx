@@ -104,7 +104,8 @@ export function IncidentFormDialog({ visible, unit, editing, onClose, onSaved }:
         return;
       }
       const created: any = await apiAuth(`/board/boards/${encodeURIComponent(unit.boardId)}/tasks`, "POST", {
-        title: title.trim(), description: details.trim() || undefined,
+        // S11-03 (ARQ-70): la unidad elegida en el shell; el servidor valida que sea de la persona y de ese condominio
+        title: title.trim(), description: details.trim() || undefined, unitId: unit.id,
       });
       const taskId = String(created?.id ?? "");
       const fails = taskId && photos.length ? await uploadAll(taskId, photos) : 0;

@@ -40,12 +40,21 @@ type Charge = {
 type Payment = {
   id: string; unitId?: string; amount: number | string; method: PaymentMethod; reconciliationStatus: ReconciliationStatus;
   chargeIds?: string[] | null; receiptFileId?: string | null; createdAt?: string; reportedAt?: string;
+  reconciledAt?: string | null; rejectionReason?: string | null;
 };
 type AccountStatement = {
   unitId: string; totalCharged: number; totalPaid: number; balance: number; creditBalance?: number; charges: Charge[]; payments: Payment[];
 };
 
-type TabId = "charges" | "reconciliation" | "schedule";
+type TabId = "charges" | "reconciliation" | "registered" | "schedule";
+/** S11-07 (ARQ-71): pagos ya resueltos; su comprobante se puede abrir siempre. */
+type RegisteredFilter = "RECONCILED" | "REJECTED";
+const REGISTERED_FILTERS: { id: RegisteredFilter; label: string }[] = [
+  { id: "RECONCILED", label: "Confirmados" }, { id: "REJECTED", label: "Rechazados" },
+];
+const REGISTERED_PAGE_SIZE = 20;
+const TAB_IDS: TabId[] = ["charges", "reconciliation", "registered", "schedule"];
+const isTabId = (t?: string): t is TabId => !!t && (TAB_IDS as string[]).includes(t);
 type ChargeFilter = "ALL" | "OVERDUE" | "PENDING" | "PARTIALLY_PAID" | "PAID";
 const CHARGE_FILTERS: { id: ChargeFilter; label: string }[] = [
   { id: "ALL", label: "Todos" }, { id: "OVERDUE", label: "Vencidos" }, { id: "PENDING", label: "Pendientes" },
@@ -112,9 +121,9 @@ export default function BoardBillingScreen() {
   const canManage = myRole === "ADMINISTRADOR" || myRole === "SUPERVISOR" || myRole === "SUPERADMIN";
   const canReconcile = canManage;
 
-  const [tab, setTab] = useState<TabId>(tabParam === "reconciliation" || tabParam === "schedule" ? tabParam : "charges");
+  const [tab, setTab] = useState<TabId>(isTabId(tabParam) ? tabParam : "charges");
   useEffect(() => {
-    if (tabParam === "reconciliation" || tabParam === "schedule" || tabParam === "charges") setTab(tabParam);
+    if (isTabId(tabParam)) setTab(tabParam);
   }, [tabParam]);
 
   /* ---------- Cuota (FeeSchedule) ---------- */
@@ -215,6 +224,62 @@ export default function BoardBillingScreen() {
       setLoadingPending(false);
     }
   }, [boardId, orgId]);
+
+  /* ---------- Pagos registrados (S11-07, ARQ-71) ---------- */
+  const [registeredFilter, setRegisteredFilter] = useState<RegisteredFilter>("RECONCILED");
+  const [registered, setRegistered] = useState<Payment[]>([]);
+  const [registeredPage, setRegisteredPage] = useState(0);
+  const [registeredTotal, setRegisteredTotal] = useState(0);
+  const [registeredHasMore, setRegisteredHasMore] = useState(false);
+  const [loadingRegistered, setLoadingRegistered] = useState(true);
+  const [loadingMoreRegistered, setLoadingMoreRegistered] = useState(false);
+  const [registeredError, setRegisteredError] = useState(false);
+
+  const fetchRegistered = useCallback(async (status: RegisteredFilter, pageNo: number) => {
+    const raw = await apiAuth(`/billing/payments?orgId=${orgId}&boardId=${boardId}&reconciliationStatus=${status}` +
+      `&page=${pageNo}&size=${REGISTERED_PAGE_SIZE}&sortBy=reconciledAt&dir=DESC`, "GET");
+    const list: Payment[] = Array.isArray(raw) ? raw : raw?.content ?? [];
+    const total = typeof raw?.totalElements === "number" ? raw.totalElements : list.length;
+    const pages = typeof raw?.totalPages === "number" ? raw.totalPages : 1;
+    return { list, total, more: pageNo + 1 < pages };
+  }, [boardId, orgId]);
+
+  const loadRegistered = useCallback(async () => {
+    if (!boardId || !orgId) return;
+    setLoadingRegistered(true);
+    setRegisteredError(false);
+    try {
+      const r = await fetchRegistered(registeredFilter, 0);
+      setRegistered(r.list);
+      setRegisteredTotal(r.total);
+      setRegisteredHasMore(r.more);
+      setRegisteredPage(0);
+    } catch (e: any) {
+      console.warn("[BoardBilling] falló pagos registrados", e?.status ?? "", e?.message ?? e);
+      deny(e);
+      setRegisteredError(true);
+    } finally {
+      setLoadingRegistered(false);
+    }
+  }, [fetchRegistered, registeredFilter, boardId, orgId]);
+
+  const loadMoreRegistered = async () => {
+    setLoadingMoreRegistered(true);
+    try {
+      const r = await fetchRegistered(registeredFilter, registeredPage + 1);
+      setRegistered((prev) => [...prev, ...r.list]);
+      setRegisteredTotal(r.total);
+      setRegisteredHasMore(r.more);
+      setRegisteredPage((n) => n + 1);
+    } catch (e: any) {
+      console.warn("[BoardBilling] falló cargar más pagos registrados", e?.status ?? "", e?.message ?? e);
+      toast.show("No pudimos cargar más pagos.", "error");
+    } finally {
+      setLoadingMoreRegistered(false);
+    }
+  };
+
+  useEffect(() => { if (tab === "registered") loadRegistered(); }, [tab, loadRegistered]);
 
   /* ---------- Unidades ---------- */
   const [units, setUnits] = useState<Unit[]>([]);
@@ -671,6 +736,64 @@ export default function BoardBillingScreen() {
     </Card>
   );
 
+  /* ---------- Pestaña Pagos registrados (S11-07, ARQ-71) ---------- */
+  const registeredTab = (
+    <Card padding="none" testID="billing-registered">
+      <View role="group" aria-label="Estado del pago"
+        style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], padding: space[4], borderBottomWidth: 1, borderBottomColor: color.border.subtle }}>
+        {REGISTERED_FILTERS.map((f) => (
+          <Chip key={f.id} label={f.label} selected={registeredFilter === f.id} onPress={() => setRegisteredFilter(f.id)}
+            testID={`billing-registered-filter-${f.id}`} />
+        ))}
+      </View>
+      {loadingRegistered ? <View style={{ padding: space[4] }}><LoadingState variant="list" rows={3} /></View> : registeredError ? (
+        <ErrorState compact message="No pudimos cargar los pagos registrados." onRetry={loadRegistered} />
+      ) : registered.length === 0 ? (
+        <EmptyState compact testID="billing-registered-empty" icon="receipt-outline"
+          title={registeredFilter === "RECONCILED" ? "Todavía no hay pagos confirmados" : "No hay pagos rechazados"} />
+      ) : (
+        <View role="list" aria-label="Pagos registrados">
+          {registered.map((p, i) => (
+            <View key={p.id} role="listitem" testID={`billing-registered-${p.id}`}
+              style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[3], paddingVertical: space[3], paddingHorizontal: space[4], borderBottomWidth: i === registered.length - 1 ? 0 : 1, borderBottomColor: color.border.subtle }}>
+              <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
+                <Text style={[type.bodyStrong, { color: color.text.primary }]}>{unitName(p.unitId)}</Text>
+                <Text style={[type.caption, { color: color.text.muted }]}>
+                  {`${paymentMethodLabel(p.method)} · reportado el ${formatDate(p.reportedAt ?? p.createdAt)}` +
+                    (p.reconciledAt ? ` · ${p.reconciliationStatus === "REJECTED" ? "rechazado" : "confirmado"} el ${formatDate(p.reconciledAt)}` : "")}
+                </Text>
+                {p.reconciliationStatus === "REJECTED" && !!p.rejectionReason && (
+                  <Text style={[type.caption, { color: color.text.secondary }]}>{`Motivo: ${p.rejectionReason}`}</Text>
+                )}
+              </View>
+              <View style={{ alignItems: "flex-end", gap: 4 }}>
+                <MoneyText amount={p.amount} />
+                <ReconciliationBadge status={p.reconciliationStatus} />
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], justifyContent: "flex-end", width: isMobile ? "100%" : undefined }}>
+                {p.receiptFileId ? (
+                  <Button testID={`billing-registered-receipt-${p.id}`} label="Ver comprobante" variant="ghost" icon="document-attach-outline"
+                    onPress={() => viewReceipt(p.receiptFileId!)} />
+                ) : (
+                  <Text style={[type.caption, { color: color.text.muted }]}>Sin comprobante</Text>
+                )}
+              </View>
+            </View>
+          ))}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space[2], padding: space[4], borderTopWidth: 1, borderTopColor: color.border.subtle }}>
+            <Text testID="billing-registered-count" style={[type.caption, { color: color.text.muted }]}>
+              {`Mostrando ${registered.length} de ${registeredTotal}`}
+            </Text>
+            {registeredHasMore && (
+              <Button testID="billing-registered-more" variant="secondary" label="Cargar más" loading={loadingMoreRegistered}
+                loadingLabel="Cargando…" onPress={loadMoreRegistered} fullWidth={isMobile} />
+            )}
+          </View>
+        </View>
+      )}
+    </Card>
+  );
+
   /* ---------- Pestaña Configuración de cuota ---------- */
   const scheduleTab = (
     <View style={{ gap: space[4] }}>
@@ -782,10 +905,11 @@ export default function BoardBillingScreen() {
           items={[
             { value: "charges", label: "Cargos", testID: "billing-tab-charges" },
             { value: "reconciliation", label: "Pagos por conciliar", count: pendingTotal, testID: "billing-tab-reconciliation" },
+            { value: "registered", label: "Pagos registrados", testID: "billing-tab-registered" },
             { value: "schedule", label: "Configuración de cuota", testID: "billing-tab-schedule" },
           ]}
         />
-        {tab === "charges" ? chargesTab : tab === "reconciliation" ? reconciliationTab : scheduleTab}
+        {tab === "charges" ? chargesTab : tab === "reconciliation" ? reconciliationTab : tab === "registered" ? registeredTab : scheduleTab}
       </View>
       )}
 

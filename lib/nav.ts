@@ -17,11 +17,11 @@ export const OPERATOR_NAV: NavItem[] = [
   { label: "Inicio", route: "/(operator)", icon: "home-outline" },
   { label: "Mis tareas", route: "/(ops)/tasks", icon: "checkbox-outline" },
   { label: "Unidades", route: "/(operator)/unidades", icon: "home-outline" },
-  { label: "Incidencias", route: "/(operator)/incidencias", icon: "construct-outline" },
+  { label: "Incidencias", route: "/(operator)/operativo/incidencias", icon: "construct-outline" }, // S11-07 (ARQ-60b)
   { label: "Pagos", route: "/(operator)/pagos", icon: "card-outline" },
   { label: "Egresos", route: "/(operator)/egresos", icon: "wallet-outline" },
-  { label: "Comunicados", route: "/(operator)/comunicados", icon: "megaphone-outline" },
-  { label: "Reservas", route: "/(operator)/reservas", icon: "calendar-outline" },
+  { label: "Comunicados", route: "/(operator)/operativo/comunicados", icon: "megaphone-outline" }, // S11-04 (ARQ-60)
+  { label: "Reservas", route: "/(operator)/operativo/reservas", icon: "calendar-outline" }, // S11-07 (ARQ-60b)
 ];
 
 // UI-CONDOMINO (OC-1, decisión de Jorge 2026-12-22): el menú es el mismo para todos los condóminos; "Actas" y

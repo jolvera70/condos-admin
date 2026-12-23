@@ -1,4 +1,5 @@
-// app/(operator)/incidencias.tsx — UI-PERSONAL OP-2 (ui-op-cond.md): levantar reportes y repartir lo que nadie atiende.
+// app/(operator)/operativo/incidencias.tsx — UI-PERSONAL OP-2 (ui-op-cond.md): levantar reportes y repartir lo que nadie atiende.
+// S11-07 (ARQ-60b): URL propia `/operativo/incidencias`; `/incidencias` es la del condómino (y redirige aquí al operativo).
 // Ejecutar las tareas es trabajo de "Mis tareas" ((ops)/tasks). Pestañas "Sin asignar" (del condominio elegido) y
 // "Reportadas por mí" (toda la org), cada una con su fuente y su error (D-6, antes `catch {}` silenciosos). Estados de
 // tarea de §D7.2 con TaskStatusBadge; nombres de personas, nunca ids.
@@ -9,15 +10,15 @@ import {
   Badge, Banner, Button, Card, DataTable, Dialog, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, Select, Tabs,
   TaskStatusBadge, TextField, color, formatDate, layout, space, timeAgo, type, useToast,
 } from "@/theme";
-import { ScopedScreen } from "../../components/boards/ScopedScreen";
-import type { BoardScope } from "../../components/boards/useBoardScope";
-import { createTask, listBoardTasks, updateTask, type TaskDto } from "../../components/tasks/api";
-import { TaskCard } from "../../components/tasks/TaskBits";
-import { useTaskPeople } from "../../components/tasks/usePeople";
-import { apiAuth } from "../../lib/api";
-import { normalize } from "../../lib/boards";
-import { useApp } from "../../lib/store";
-import { useSource } from "../../lib/useSource";
+import { ScopedScreen } from "../../../components/boards/ScopedScreen";
+import type { BoardScope } from "../../../components/boards/useBoardScope";
+import { createTask, listBoardTasks, updateTask, type TaskDto } from "../../../components/tasks/api";
+import { TaskCard } from "../../../components/tasks/TaskBits";
+import { useTaskPeople } from "../../../components/tasks/usePeople";
+import { apiAuth } from "../../../lib/api";
+import { normalize } from "../../../lib/boards";
+import { useApp } from "../../../lib/store";
+import { useSource } from "../../../lib/useSource";
 
 type Tab = "unassigned" | "mine";
 const OPEN = new Set(["OPEN", "IN_PROGRESS"]);

@@ -187,12 +187,12 @@ test("UI-CONDOMINIOS (4): ordenar y buscar (sin acentos), vacío de búsqueda y 
   await expect(rows).toHaveCount(2);
 });
 
-test("UI-CONDOMINIOS (5): menú del ADMINISTRADOR con 10 opciones y 'Reporte para el comité' con el mes a hoy", async ({ page }) => {
+test("UI-CONDOMINIOS (5) / S11-06: menú del ADMINISTRADOR con 11 opciones, 'Reporte de trabajo' con el mes a hoy y 'Reporte financiero' del mes", async ({ page }) => {
   const a = api({ "GET /board/boards/*/work-report": { body: {} } });
   await open(page, a.map);
   await openBoardMenu(page, T);
-  expect(await menuTexts(page)).toEqual(["Tareas", "Cuotas y pagos", "Reporte para el comité", "Unidades", "Egresos", "Comunicados", "Áreas comunes",
-    "Datos de pago", "Editar", "Archivar"]);
+  expect(await menuTexts(page)).toEqual(["Tareas", "Cuotas y pagos", "Reporte de trabajo", "Reporte financiero", "Unidades", "Egresos", "Comunicados",
+    "Áreas comunes", "Datos de pago", "Editar", "Archivar"]);
   await expect(page.getByTestId(`board-activate-${T}`)).toHaveCount(0);
   await page.getByTestId(`board-go-report-${T}`).click();
   await expect(page).toHaveURL(/\/board-report\?/);
@@ -201,6 +201,15 @@ test("UI-CONDOMINIOS (5): menú del ADMINISTRADOR con 10 opciones y 'Reporte par
   expect(url.searchParams.get("to")).toBe("2026-12-18");
   expect(url.searchParams.get("boardName")).toBe("Torres del Sol");
   expect(url.searchParams.get("boardId")).toBe(T);
+  // S11-06: "Reporte financiero" abre la pantalla del condominio con el mes actual (CDMX).
+  await page.goto("/boards");
+  await openBoardMenu(page, T);
+  await page.getByTestId(`board-go-finance-report-${T}`).click();
+  await expect(page).toHaveURL(/\/board-finance-report\?/);
+  const f = new URL(page.url());
+  expect(f.searchParams.get("period")).toBe("2026-12");
+  expect(f.searchParams.get("boardId")).toBe(T);
+  expect(f.searchParams.get("boardName")).toBe("Torres del Sol");
 });
 
 test("UI-CONDOMINIOS (6): el SUPERVISOR no crea, no edita, no archiva ni pide supervisores", async ({ page }) => {

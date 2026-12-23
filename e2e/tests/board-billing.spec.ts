@@ -217,3 +217,92 @@ test("S10-04 (ARQ-51): 403 en Cobranza → 'No tienes acceso a este condominio.'
   await expect(page.getByTestId("admin-board-forbidden")).toContainText("No tienes acceso a este condominio.");
   await expect(page.getByRole("button", { name: "Reintentar" })).toHaveCount(0);
 });
+
+/* ---------- S11-07 (ARQ-71): pagos registrados (conciliados y rechazados) con su comprobante ---------- */
+const RECEIPT = `orgs/${d.ORG}/boards/${d.BOARD}/payment-receipt/rc1.pdf`;
+const reconciled = Array.from({ length: 20 }, (_, i) => ({
+  id: `rp${i}`, unitId: d.UNIT, amount: "1800.00", method: "TRANSFER", reconciliationStatus: "RECONCILED",
+  createdAt: "2026-12-05T17:00:00Z", reconciledAt: "2026-12-06T17:00:00Z", chargeIds: ["ch2"], receiptFileId: i === 0 ? RECEIPT : null,
+}));
+const extraReconciled = { ...reconciled[1], id: "rp20" };
+const rejected = [{ id: "rj1", unitId: d.UNIT, amount: "900.00", method: "CASH", reconciliationStatus: "REJECTED", createdAt: "2026-12-07T17:00:00Z",
+  reconciledAt: "2026-12-08T17:00:00Z", rejectionReason: "El monto no coincide", receiptFileId: RECEIPT }];
+
+/** GET /billing/payments según el estado pedido (PENDING / RECONCILED paginado / REJECTED); registra las consultas. */
+function paymentsByStatus(seen: URLSearchParams[]) {
+  return async (route: Route) => {
+    const q = new URL(route.request().url()).searchParams;
+    seen.push(q);
+    const st = q.get("reconciliationStatus");
+    if (st === "PENDING") return route.fulfill({ json: { content: pendingPayments, totalElements: pendingPayments.length, totalPages: 1 } });
+    if (st === "REJECTED") return route.fulfill({ json: { content: rejected, totalElements: 1, totalPages: 1 } });
+    const pageNo = Number(q.get("page") ?? 0);
+    return route.fulfill({ json: { content: pageNo === 0 ? reconciled : [extraReconciled], totalElements: 21, totalPages: 2 } });
+  };
+}
+
+async function watchOpen(page: Page) {
+  await page.addInitScript(() => { (window as any).__opened = []; window.open = ((u: string) => { (window as any).__opened.push(String(u)); return null; }) as any; });
+}
+
+for (const role of ["ADMINISTRADOR", "SUPERVISOR"] as const) {
+  test(`S11-07 (ARQ-71): ${role} — 'Pagos registrados' con filtro, paginado y 'Ver comprobante' de un pago conciliado y de uno rechazado`, async ({ page }) => {
+    const seen: URLSearchParams[] = [];
+    const files: { path: string; auth?: string }[] = [];
+    await watchOpen(page);
+    await fixClock(page);
+    await login(page, role);
+    await mockApi(page, billingApi({
+      "/auth/me": { body: d.me(role) },
+      "GET /billing/payments": paymentsByStatus(seen),
+      "GET /files/orgs/*/boards/*/payment-receipt/*": async (route: Route) => {
+        files.push({ path: new URL(route.request().url()).pathname, auth: route.request().headers()["authorization"] });
+        await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\n" });
+      },
+    }));
+    await page.goto(url + "&tab=registered");
+    await expect(page.getByTestId("billing-tab-registered")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("billing-registered-rp0")).toContainText("Confirmado");
+    const q = seen.find((s) => s.get("reconciliationStatus") === "RECONCILED")!;
+    expect(q.get("boardId")).toBe(d.BOARD);
+    expect(q.get("page")).toBe("0");
+    expect(q.get("size")).toBe("20");
+    await expect(page.getByTestId("billing-registered-count")).toHaveText("Mostrando 20 de 21");
+    await expect(page.getByTestId("billing-registered-rp1")).toContainText("Sin comprobante");
+    // comprobante de un pago conciliado: misma descarga autenticada de siempre
+    await page.getByTestId("billing-registered-receipt-rp0").click();
+    await expect.poll(() => files.length).toBe(1);
+    expect(files[0].auth).toMatch(/^Bearer /);
+    await expect.poll(() => page.evaluate(() => (window as any).__opened.length)).toBe(1);
+    // paginado
+    await page.getByTestId("billing-registered-more").click();
+    await expect(page.getByTestId("billing-registered-rp20")).toBeVisible();
+    await expect(page.getByTestId("billing-registered-count")).toHaveText("Mostrando 21 de 21");
+    await expect(page.getByTestId("billing-registered-more")).toHaveCount(0);
+    // rechazados: motivo y comprobante
+    await page.getByTestId("billing-registered-filter-REJECTED").click();
+    await expect(page.getByTestId("billing-registered-filter-REJECTED")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("billing-registered-rj1")).toContainText("Rechazado");
+    await expect(page.getByTestId("billing-registered-rj1")).toContainText("Motivo: El monto no coincide");
+    await page.getByTestId("billing-registered-receipt-rj1").click();
+    await expect.poll(() => files.length).toBe(2);
+    await assertDodVisual(page);
+    if ((page.viewportSize()?.width ?? 1366) < 768) {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    }
+  });
+}
+
+test("S11-07 (ARQ-71): supervisor de otro condominio → 403 en la lista, 'No tienes acceso' sin datos", async ({ page }) => {
+  await fixClock(page);
+  await login(page, "SUPERVISOR");
+  await mockApi(page, billingApi({
+    "/auth/me": { body: d.me("SUPERVISOR") },
+    "GET /billing/boards/*/schedules": { status: 403, body: {} },
+    "GET /billing/charges": { status: 403, body: {} },
+    "GET /billing/payments": { status: 403, body: {} },
+  }));
+  await page.goto(url + "&tab=registered");
+  await expect(page.getByTestId("admin-board-forbidden")).toContainText("No tienes acceso a este condominio.");
+  await expect(page.getByTestId("billing-registered")).toHaveCount(0);
+});

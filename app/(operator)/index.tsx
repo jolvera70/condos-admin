@@ -144,8 +144,8 @@ export default function OperatorDashboard() {
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[3] }}>
                 <QuickAction icon="cash-outline" label="Registrar pago" highlight onPress={() => router.push("/(operator)/pagos" as any)} />
                 <QuickAction icon="chatbubble-ellipses-outline" label="Atender incidencia" onPress={() => router.push("/(ops)/tasks" as any)} />
-                <QuickAction icon="megaphone-outline" label="Publicar comunicado" onPress={() => router.push("/(operator)/comunicados" as any)} />
-                <QuickAction icon="calendar-outline" label="Ver reservas" onPress={() => router.push("/(operator)/reservas" as any)} />
+                <QuickAction icon="megaphone-outline" label="Publicar comunicado" onPress={() => router.push("/(operator)/operativo/comunicados" as any)} />
+                <QuickAction icon="calendar-outline" label="Ver reservas" onPress={() => router.push("/(operator)/operativo/reservas" as any)} />
               </View>
             </View>
 

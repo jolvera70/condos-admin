@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Text, useWindowDimensions, View } from "react-native";
 import Head from "expo-router/head";
 import { BASE, apiAuth } from "../../lib/api";
+import { openFile } from "../../lib/files";
 import { rejectionText } from "../../lib/billingStats";
 import { pickSelectedUnit, useMyUnits, useSelectedUnitStore } from "../../lib/condomino";
 import { useApp } from "../../lib/store";
@@ -111,6 +112,22 @@ export default function EstadoDeCuenta() {
       toast.show("No pudimos cargar más movimientos.", "error");
     } finally {
       setLoadingMore(false);
+    }
+  };
+
+  // S11-07 (ARQ-71): el comprobante de un pago se abre siempre (por conciliar, conciliado o rechazado), con la
+  // descarga autenticada de siempre (lib/files.ts); el servidor solo lo entrega a quien tiene acceso a la unidad.
+  const [openingReceipt, setOpeningReceipt] = useState<string | null>(null);
+  const viewReceipt = async (p: PaymentDto) => {
+    if (!p.receiptFileId) return;
+    setOpeningReceipt(p.id);
+    try {
+      await openFile(p.receiptFileId, token);
+    } catch (e: any) {
+      console.warn("[MisPagos] falló abrir comprobante", e?.message ?? e);
+      toast.show("No pudimos abrir el comprobante.", "error");
+    } finally {
+      setOpeningReceipt(null);
     }
   };
 
@@ -298,11 +315,19 @@ export default function EstadoDeCuenta() {
               subtitle={`Reportado el ${formatDate(p.reportedAt ?? p.createdAt)}`}
               trailing={<MoneyText amount={p.amount} />}
               trailingSub={<ReconciliationBadge status={p.reconciliationStatus} />}
-              footer={rejectionText(p) ? (
-                // S6-02 (ARQ-40): motivo del rechazo como texto plano (Text de RN no interpreta HTML).
-                <Text testID="payment-rejection-reason" style={[type.caption, { color: color.text.secondary, marginTop: space[1] }]}>
-                  {rejectionText(p)}
-                </Text>
+              footer={rejectionText(p) || p.receiptFileId ? (
+                <View style={{ gap: space[1], marginTop: space[1], alignItems: "flex-start" }}>
+                  {rejectionText(p) ? (
+                    // S6-02 (ARQ-40): motivo del rechazo como texto plano (Text de RN no interpreta HTML).
+                    <Text testID="payment-rejection-reason" style={[type.caption, { color: color.text.secondary }]}>
+                      {rejectionText(p)}
+                    </Text>
+                  ) : null}
+                  {p.receiptFileId ? (
+                    <Button testID={`payment-receipt-${p.id}`} label="Ver comprobante" variant="ghost" icon="document-attach-outline"
+                      loading={openingReceipt === p.id} loadingLabel="Abriendo…" onPress={() => viewReceipt(p)} />
+                  ) : null}
+                </View>
               ) : undefined}
             />
           ))

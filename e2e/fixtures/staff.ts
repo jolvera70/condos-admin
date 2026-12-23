@@ -159,8 +159,8 @@ export const adminQs = (boardId = T, boardName = "Torres del Sol") =>
   `boardId=${boardId}&orgId=${d.ORG}&boardName=${encodeURIComponent(boardName)}`;
 
 /**
- * Abre una pantalla del operativo. `/comunicados`, `/incidencias` y `/reservas` también existen en el grupo del
- * condómino (OC-8): se entra por la navegación del operativo.
+ * Abre una pantalla del operativo, directo o por su navegación (`nav`). Desde S11-07 (ARQ-60b) Incidencias y Reservas
+ * del operativo viven en `/operativo/incidencias` y `/operativo/reservas`.
  */
 export async function gotoOperator(page: import("@playwright/test").Page, path: string, nav?: RegExp) {
   if (!nav) { await page.goto(path); return; }

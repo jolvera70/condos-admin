@@ -229,7 +229,28 @@ test("S9-05 (6): Gastos con cobrado menos egresos, categorías traducidas y sald
   await expect(page.getByTestId(`reports-attention-${T}`)).toContainText("Gastó más de lo que cobró");
 });
 
-test("S9-05 (7): Trabajo con vencidas en error y 'Reporte para el comité' con el mes completo", async ({ page }) => {
+test("S11-06 (1): 'Reporte financiero' por condominio en Gastos y Cobranza con el mes del filtro", async ({ page }) => {
+  const a = api({ "GET /board/boards/*/financial-report": { status: 500 } });
+  await open(page, a.map, "/reports?tab=expenses&period=2026-11");
+  const btn = page.getByTestId(`reports-finance-report-${T}`);
+  await expect(btn).toHaveAccessibleName("Reporte financiero de Torres del Sol");
+  await assertDodVisual(page);
+  await btn.click();
+  await expect(page).toHaveURL(/board-finance-report/);
+  let url = new URL(page.url());
+  expect(url.searchParams.get("period")).toBe("2026-11");
+  expect(url.searchParams.get("boardId")).toBe(T);
+  expect(url.searchParams.get("boardName")).toBe("Torres del Sol");
+  await expect(page.getByTestId("fin-period")).toHaveValue("2026-11");
+  await page.goto("/reports?tab=collection&period=2026-12");
+  await page.getByTestId(`reports-finance-report-${A}`).click();
+  await expect(page).toHaveURL(/board-finance-report/);
+  url = new URL(page.url());
+  expect(url.searchParams.get("period")).toBe("2026-12");
+  expect(url.searchParams.get("boardId")).toBe(A);
+});
+
+test("S9-05 (7): Trabajo con vencidas en error y 'Reporte de trabajo' con el mes completo", async ({ page }) => {
   const a = api();
   await open(page, a.map, "/reports?tab=work");
   await expect(page.getByTestId("reports-kpi-overdue")).toContainText("1");
@@ -241,7 +262,9 @@ test("S9-05 (7): Trabajo con vencidas en error y 'Reporte para el comité' con e
   expect(await weeks.getAttribute("aria-label")).toContain("1–6 dic 1");
   // la tabla empieza por el de más vencidas
   await expect(page.getByTestId("reports-table-work").getByTestId(/reports-table-work-row-/).first()).toContainText("Torres del Sol");
-  await page.getByTestId(`reports-work-report-${T}`).click();
+  const btn = page.getByTestId(`reports-work-report-${T}`);
+  await expect(btn).toHaveAccessibleName("Reporte de trabajo de Torres del Sol");
+  await btn.click();
   await expect(page).toHaveURL(/board-report/);
   const url = new URL(page.url());
   expect(url.searchParams.get("from")).toBe("2026-12-01");

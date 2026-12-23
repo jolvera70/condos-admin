@@ -106,8 +106,8 @@ export function condoApi(over: ApiMap = {}) {
 }
 
 /**
- * Abre una pantalla del condómino por su menú: `/incidencias`, `/reservas` y `/comunicados` también existen en el
- * grupo del operativo (OC-8), así que se entra desde Inicio y se sigue el enlace del menú.
+ * Abre una pantalla del condómino por su menú (se entra desde Inicio y se sigue el enlace). Desde S11-07 (ARQ-60b)
+ * `/incidencias` y `/reservas` ya no chocan con las del operativo (`/operativo/…`); la URL directa también sirve.
  */
 export async function gotoCondo(page: Page, route: string) {
   await page.goto("/");
