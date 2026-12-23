@@ -70,3 +70,47 @@ test("S6-02 (ARQ-40): pago rechazado → 'Rechazado' + 'Motivo: …' en texto pl
   await expect(page.getByText("Rechazado")).toBeVisible();
   await assertDodVisual(page);
 });
+
+// S11-07 (ARQ-71): el condómino abre el comprobante de su pago en cualquier estado (por conciliar, conciliado o rechazado).
+test("S11-07 (ARQ-71): 'Ver comprobante' en pagos con comprobante (conciliado y rechazado), descarga autenticada", async ({ page }) => {
+  const key = `orgs/${d.ORG}/boards/${d.BOARD}/payment-receipt/mine.pdf`;
+  const pays = [
+    { ...d.payments[0], receiptFileId: key },
+    { ...d.payments[2], receiptFileId: key, rejectionReason: "El monto no coincide" },
+    d.payments[1],
+  ];
+  const files: { auth?: string }[] = [];
+  await page.addInitScript(() => { (window as any).__opened = []; window.open = ((u: string) => { (window as any).__opened.push(String(u)); return null; }) as any; });
+  await mockApi(page, condominoApi({
+    "/billing/account-statement": { body: d.statement(d.summary, d.charges, pays) },
+    "GET /files/orgs/*/boards/*/payment-receipt/*": async (route) => {
+      files.push({ auth: route.request().headers()["authorization"] });
+      await route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4\n" });
+    },
+  }));
+  await page.goto("/mis-pagos");
+  await page.getByTestId("statement-tab-payments").click();
+  await expect(page.getByTestId("payment-receipt-p1")).toBeVisible();
+  await expect(page.getByTestId("payment-receipt-p3")).toBeVisible();
+  await expect(page.getByTestId("payment-receipt-p2")).toHaveCount(0); // sin comprobante
+  await expect(page.getByTestId("payment-rejection-reason")).toContainText("El monto no coincide");
+  await page.getByTestId("payment-receipt-p1").click();
+  await expect.poll(() => files.length).toBe(1);
+  expect(files[0].auth).toMatch(/^Bearer /);
+  await page.getByTestId("payment-receipt-p3").click();
+  await expect.poll(() => files.length).toBe(2);
+  await expect.poll(() => page.evaluate(() => (window as any).__opened.length)).toBe(2);
+  await assertDodVisual(page);
+});
+
+test("S11-07 (ARQ-71): si el servidor niega el archivo (403), aviso sin datos internos", async ({ page }) => {
+  const key = `orgs/${d.ORG}/boards/${d.BOARD}/payment-receipt/other.pdf`;
+  await mockApi(page, condominoApi({
+    "/billing/account-statement": { body: d.statement(d.summary, d.charges, [{ ...d.payments[0], receiptFileId: key }]) },
+    "GET /files/orgs/*/boards/*/payment-receipt/*": { status: 403, body: {} },
+  }));
+  await page.goto("/mis-pagos");
+  await page.getByTestId("statement-tab-payments").click();
+  await page.getByTestId("payment-receipt-p1").click();
+  await expect(page.getByTestId("toast")).toContainText("No pudimos abrir el comprobante.");
+});
