@@ -7,7 +7,11 @@ import { normalize } from "./boards";
 import { residentIds } from "./units";
 
 export type UserStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
-export type PersonDto = { id: string; fullName?: string | null; email?: string | null; roles?: string[]; orgs?: { orgId: string; role?: string | null; status?: string | null }[] };
+export type PersonDto = { id: string; fullName?: string | null; email?: string | null; roles?: string[]; orgs?: { orgId: string; role?: string | null; status?: string | null }[];
+  // S12-03: estado de acceso que lleva auth-api (null/ausente si no respondió: se muestra el estado de siempre).
+  accessState?: string | null; invitedAt?: string | null; inviteExpiresAt?: string | null };
+/** S12-03: ACTIVE (ya tiene contraseña) · INVITED (invitación vigente) · INVITE_EXPIRED. */
+export type AccessState = "ACTIVE" | "INVITED" | "INVITE_EXPIRED";
 export type UnitInfo = { boardId: string; boardName: string; identifier: string };
 
 const ROLES: Role[] = ["SUPERADMIN", "ADMINISTRADOR", "SUPERVISOR", "OPERATIVO", "CONDOMINO"];
@@ -68,11 +72,37 @@ export function unitIndex(boards: { id: string; name: string }[], unitsByBoard: 
   return map;
 }
 
-export type StatusFilter = "active" | "suspended" | "archived" | "all";
+export type StatusFilter = "active" | "invited" | "suspended" | "archived" | "all";
 export const NO_UNIT = "__none__";
 export type PeopleFilter = { tab: "staff" | "condominos"; search: string; role: string; board: string; status: StatusFilter };
 
-export type PersonVm = { id: string; name: string; email: string; role: Role | null; status: UserStatus; unit: UnitInfo | null };
+export type PersonVm = { id: string; name: string; email: string; role: Role | null; status: UserStatus; unit: UnitInfo | null;
+  access?: AccessState | null; invitedAt?: string | null; inviteExpiresAt?: string | null };
+
+function accessOf(v: unknown): AccessState | null {
+  return v === "ACTIVE" || v === "INVITED" || v === "INVITE_EXPIRED" ? v : null;
+}
+
+/** ¿Tiene una invitación sin aceptar (vigente o vencida)? Solo cuenta si su acceso en la org está activo. */
+export function isPendingInvite(p: Pick<PersonVm, "status" | "access">): boolean {
+  return p.status === "ACTIVE" && (p.access === "INVITED" || p.access === "INVITE_EXPIRED");
+}
+
+/**
+ * S12-03 (Diseño §2.1): qué mostrar como estado. SUSPENDED/ARCHIVED mandan; ACTIVE con invitación pendiente →
+ * "Invitación pendiente" (info, sobre) o "Invitación vencida" (warning, reloj), con la fecha de envío o vencimiento.
+ */
+export type StatusDisplay = { kind: "status" | "invited" | "expired"; label: string; date?: string | null };
+export function displayStatus(p: Pick<PersonVm, "status" | "access" | "invitedAt" | "inviteExpiresAt">): StatusDisplay {
+  if (p.status === "ACTIVE" && p.access === "INVITED") return { kind: "invited", label: "Invitación pendiente", date: p.invitedAt ?? null };
+  if (p.status === "ACTIVE" && p.access === "INVITE_EXPIRED") return { kind: "expired", label: "Invitación vencida", date: p.inviteExpiresAt ?? null };
+  return { kind: "status", label: p.status === "SUSPENDED" ? "Suspendido" : p.status === "ARCHIVED" ? "Desactivado" : "Activo" };
+}
+
+/** ¿Se le puede reenviar la invitación? (Diseño §2.4: canActOn + invitación pendiente + estado ACTIVE) */
+export function canResendInvite(me: any, orgId: string, p: PersonVm): boolean {
+  return isPendingInvite(p) && canActOn(me, orgId, { id: p.id, role: p.role });
+}
 
 export function toPeople(list: PersonDto[], orgId: string, units: Map<string, UnitInfo>): PersonVm[] {
   return list
@@ -84,12 +114,17 @@ export function toPeople(list: PersonDto[], orgId: string, units: Map<string, Un
       role: roleInOrg(u, orgId),
       status: statusInOrg(u, orgId),
       unit: units.get(String(u.id)) ?? null,
+      access: accessOf(u.accessState),
+      invitedAt: u.invitedAt ?? null,
+      inviteExpiresAt: u.inviteExpiresAt ?? null,
     }))
     .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, "es"));
 }
 
-export function matchesStatus(s: UserStatus, f: StatusFilter): boolean {
+export function matchesStatus(s: UserStatus, f: StatusFilter, access: AccessState | null = null): boolean {
   if (f === "all") return s !== "ARCHIVED"; // "Todos" = con acceso o suspendidos; los desactivados tienen su filtro
+  // S12-03: "Invitación pendiente" incluye las vencidas; "Activos" sigue incluyendo a los invitados (tienen acceso).
+  if (f === "invited") return isPendingInvite({ status: s, access });
   if (f === "active") return s === "ACTIVE";
   if (f === "suspended") return s === "SUSPENDED";
   return s === "ARCHIVED";
@@ -100,7 +135,7 @@ export function filterPeople(people: PersonVm[], f: PeopleFilter): PersonVm[] {
   const q = normalize(f.search);
   return people.filter((p) => {
     if (f.tab === "staff" ? !isStaff(p.role) : p.role !== "CONDOMINO") return false;
-    if (!matchesStatus(p.status, f.status)) return false;
+    if (!matchesStatus(p.status, f.status, p.access ?? null)) return false;
     if (q && !normalize(p.name).includes(q) && !normalize(p.email).includes(q)) return false;
     if (f.tab === "staff" && f.role && p.role !== f.role) return false;
     if (f.tab === "condominos" && f.board) {

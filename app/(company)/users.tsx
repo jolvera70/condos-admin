@@ -15,13 +15,14 @@ import {
   Screen, Select, Skeleton, Tabs, TextField, color, initials, layout, radius, roleLabel, space, type, useToast,
   userStatusLabel, type FeedbackTone, type MenuItem,
 } from "@/theme";
+import { AccessBadge } from "../../components/people/AccessBadge";
 import { EditPersonDialog } from "../../components/people/EditPersonDialog";
 import { InviteDialog } from "../../components/people/InviteDialog";
 import { RoleDialog } from "../../components/people/RoleDialog";
 import { apiAuth } from "../../lib/api";
 import { BoardItem, toBoardItems } from "../../lib/boards";
 import {
-  NO_UNIT, PersonDto, PersonVm, StatusFilter, UserStatus, canActOn, canReactivate, filterPeople,
+  NO_UNIT, PersonDto, PersonVm, StatusFilter, UserStatus, canActOn, canReactivate, canResendInvite, filterPeople,
   isSelf, staffRoleOptions, tabCounts, toPeople, unitIndex,
 } from "../../lib/people";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
@@ -35,20 +36,16 @@ const ROLE_ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
   SUPERADMIN: "shield-outline", ADMINISTRADOR: "shield-checkmark-outline", SUPERVISOR: "eye-outline",
   OPERATIVO: "construct-outline", CONDOMINO: "home-outline",
 };
-const STATUS_BADGE: Record<UserStatus, { tone: FeedbackTone; icon: string }> = {
-  ACTIVE: { tone: "success", icon: "checkmark-circle-outline" },
-  SUSPENDED: { tone: "warning", icon: "pause-circle-outline" },
-  ARCHIVED: { tone: "neutral", icon: "close-circle-outline" },
-};
 const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
-  { value: "active", label: "Activos" }, { value: "suspended", label: "Suspendidos" },
+  { value: "active", label: "Activos" }, { value: "invited", label: "Invitación pendiente" }, { value: "suspended", label: "Suspendidos" },
   { value: "archived", label: "Desactivados" }, { value: "all", label: "Todos" },
 ];
 
 const RoleBadge = ({ role }: { role: Role | null }) =>
   <Badge size="sm" label={roleLabel(role)} icon={(role && ROLE_ICON[role]) || "help-circle-outline"} />;
-const StatusBadge = ({ status }: { status: UserStatus }) =>
-  <Badge size="sm" label={userStatusLabel(status)} tone={STATUS_BADGE[status].tone} icon={STATUS_BADGE[status].icon} />;
+// S12-03: el estado incluye la invitación (pendiente / vencida) con su fecha.
+const StatusBadge = ({ person, withDate = true }: { person: PersonVm; withDate?: boolean }) =>
+  <AccessBadge person={person} withDate={withDate} testID={`user-status-${person.id}`} />;
 const ReadOnly = () => (
   <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     <Ionicons name="lock-closed-outline" size={14} color={color.text.muted} />
@@ -161,6 +158,8 @@ export default function CompanyUsers() {
       items.push({ label: "Ver su unidad", icon: "home-outline", testID: `user-unit-${p.id}`,
         onPress: close(() => router.push({ pathname: "/(company)/board-units", params: { boardId: u.boardId, orgId, boardName: u.boardName } } as any)) });
     }
+    // S12-03 (Diseño §2.4): reenviar solo a quien no ha aceptado su invitación.
+    if (canResendInvite(me, orgId, p)) items.push({ label: "Reenviar invitación", icon: "mail-outline", testID: `user-resend-${p.id}`, onPress: close(() => resend(p)) });
     if (p.status === "ACTIVE") items.push({ label: "Suspender acceso", icon: "pause-circle-outline", testID: `user-suspend-${p.id}`, onPress: close(() => setConfirm({ person: p, kind: "suspend" })) });
     if (canReactivate(me, orgId, p.status)) items.push({ label: "Reactivar acceso", icon: "play-circle-outline", testID: `user-reactivate-${p.id}`, onPress: close(() => reactivate(p)) });
     if (p.status !== "ARCHIVED") items.push({ label: "Desactivar acceso", icon: "close-circle-outline", tone: "danger", testID: `user-archive-${p.id}`, onPress: close(() => setConfirm({ person: p, kind: "archive" })) });
@@ -180,6 +179,28 @@ export default function CompanyUsers() {
       toast.show("No pudimos reactivar el acceso.", "error");
     }
   };
+
+  const [resending, setResending] = useState<string | null>(null);
+  const resend = async (p: PersonVm) => {
+    if (resending) return; // sin doble envío
+    setResending(p.id);
+    try {
+      await apiAuth(`/user/users/${encodeURIComponent(p.id)}/invite`, "POST", inviteContext(p));
+      toast.show(`Invitación reenviada a ${p.email}`);
+      usersSrc.reload();
+    } catch (e: any) {
+      console.warn("[Users] falló reenviar invitación", e?.status ?? "");
+      if (e?.status === 409) { toast.show(`${displayName(p)} ya activó su cuenta.`, "info"); usersSrc.reload(); }
+      else if (e?.status === 429) toast.show("Ya enviamos varias invitaciones a esta persona. Espera unos minutos.", "error");
+      else toast.show("No pudimos enviar el correo. Inténtalo más tarde.", "error");
+    } finally {
+      setResending(null);
+    }
+  };
+  /** Datos de presentación para el correo (el servidor los filtra; nunca deciden permisos). */
+  const inviteContext = (p: PersonVm) => ({ boardName: p.unit?.boardName ?? null, unitIdentifier: p.unit?.identifier || null, orgName: orgDisplayName });
+  const orgEntry: any = me?.orgs?.find((o: any) => o.orgId === orgId);
+  const orgDisplayName: string | null = orgEntry?.name && orgEntry.name !== orgId ? orgEntry.name : null;
 
   const runConfirm = async () => {
     if (!confirm || busy) return;
@@ -291,7 +312,7 @@ export default function CompanyUsers() {
     const columns = tab === "staff" ? [
       { key: "name", header: "Nombre", flex: 2.2, render: nameCell },
       { key: "role", header: "Rol", flex: 1.2, render: (p: PersonVm) => <RoleBadge role={p.role} /> },
-      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge status={p.status} /> },
+      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge person={p} /> },
       { key: "boards", header: "Condominios", flex: 1.6, render: (p: PersonVm) => (
         <Text numberOfLines={2} style={[type.body, { color: boardsOf(p) === "—" ? color.text.muted : color.text.primary }]}>{boardsOf(p)}</Text>
       ) },
@@ -302,7 +323,7 @@ export default function CompanyUsers() {
         <Text numberOfLines={1} style={[type.body, { color: p.unit ? color.text.primary : color.text.muted }]}>{p.unit?.boardName ?? "—"}</Text>
       ) },
       { key: "unit", header: "Unidad", flex: 1.1, render: unitCell },
-      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge status={p.status} /> },
+      { key: "status", header: "Estado", flex: 1, render: (p: PersonVm) => <StatusBadge person={p} /> },
       { key: "actions", header: "Acciones", flex: 0.9, align: "right" as const, render: actionsCell },
     ];
     return (
@@ -310,7 +331,7 @@ export default function CompanyUsers() {
         mobileRow={(p) => ({
           title: `${p.name || "Sin nombre"}${isSelf(me, p.id) ? " · Tú" : ""}`,
           subtitle: tab === "staff" ? `${roleLabel(p.role)}${p.email ? ` · ${p.email}` : ""}` : unitText(p),
-          trailing: <StatusBadge status={p.status} />,
+          trailing: <StatusBadge person={p} withDate={false} />,
           trailingSub: canAct(p) ? undefined : <ReadOnly />,
           onPress: canAct(p) ? () => openMenu(p) : undefined,
         })} />
@@ -382,8 +403,9 @@ export default function CompanyUsers() {
           </View>
         ) : undefined} />
 
-      <InviteDialog visible={inviting} orgId={orgId} roles={staffOptions} people={people} onClose={() => setInviting(false)}
-        onInvited={(name) => { setInviting(false); toast.show(`${name} ya tiene acceso`); usersSrc.reload(); }} />
+      <InviteDialog visible={inviting} orgId={orgId} orgName={orgDisplayName} roles={staffOptions} people={people} onClose={() => setInviting(false)}
+        onInvited={(email) => { setInviting(false); toast.show(`Invitación enviada a ${email}`); usersSrc.reload(); }}
+        onCreatedWithoutMail={() => usersSrc.reload()} />
       <EditPersonDialog person={editing} people={people} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); toast.show("Cambios guardados"); usersSrc.reload(); }} onPartial={() => usersSrc.reload()} />
       <RoleDialog person={roleOf ? { id: roleOf.id, name: displayName(roleOf), role: roleOf.role } : null} orgId={orgId} roles={staffOptions}

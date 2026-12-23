@@ -176,6 +176,12 @@ export function userStatusLabel(status?: string | null): string {
   return (status && USER_STATUS_LABELS[status]) || "Sin estado";
 }
 
+/** S12-03 (Diseño §2.1): estado de acceso de la invitación en español; ACTIVE o desconocido → null (va el de siempre). */
+const ACCESS_STATE_LABELS: Record<string, string> = { INVITED: "Invitación pendiente", INVITE_EXPIRED: "Invitación vencida" };
+export function accessStateLabel(state?: string | null): string | null {
+  return (state && ACCESS_STATE_LABELS[state]) || null;
+}
+
 /**
  * UI-PERSONAL (§3.4): etiqueta, tono e ícono de un estado según su mapa. Desconocido → "Sin estado" neutro (nunca el
  * enum). `null` → ese estado no lleva badge.

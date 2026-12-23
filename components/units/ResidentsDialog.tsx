@@ -2,17 +2,24 @@
 // mismos permisos). Lista nombre y correo (GET /user/users de la org; el servidor ya acota lo que ve un supervisor) y
 // permite "Quitar acceso" con confirmación (DELETE /board/units/{id}/residents/{userId}: la cuenta no se borra).
 // D-6: carga con LoadingState, error con ErrorState + "Reintentar".
+// S12-03 (Diseño §2.4): bajo nombre y correo, el estado de la invitación y "Reenviar invitación" si no la ha aceptado.
 import React, { useEffect, useState } from "react";
 import { Text, View, useWindowDimensions } from "react-native";
-import { Banner, Button, Dialog, ErrorState, ListRow, LoadingState, color, layout, space, type } from "@/theme";
+import { Banner, Button, Dialog, ErrorState, ListRow, LoadingState, color, layout, space, type, useToast } from "@/theme";
+import { AccessBadge } from "../people/AccessBadge";
 import { apiAuth } from "../../lib/api";
+import { canResendInvite, statusInOrg, type AccessState, type PersonVm } from "../../lib/people";
+import { useApp } from "../../lib/store";
 import { MAX_RESIDENTS, UnitDto, canAddResident, residentIds } from "../../lib/units";
 
-type Person = { id: string; name: string; email: string };
+type Person = { id: string; name: string; email: string; vm: PersonVm };
 
-export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
-  unit: UnitDto | null; orgId: string; onClose: () => void; onAdd: (u: UnitDto) => void; onChanged: (u: UnitDto) => void;
+export function ResidentsDialog({ unit, orgId, boardName, onClose, onAdd, onChanged }: {
+  unit: UnitDto | null; orgId: string; boardName?: string | null; onClose: () => void; onAdd: (u: UnitDto) => void; onChanged: (u: UnitDto) => void;
 }) {
+  const { me } = useApp();
+  const toast = useToast();
+  const [resending, setResending] = useState<string | null>(null);
   const ids = residentIds(unit);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [error, setError] = useState(false);
@@ -33,8 +40,13 @@ export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
         const byId = new Map(list.filter((p) => p?.id).map((p) => [String(p.id), p]));
         if (alive) {
           setPeople(ids.map((id) => {
-            const p = byId.get(id);
-            return { id, name: String(p?.fullName ?? "").trim() || "Cuenta sin nombre", email: String(p?.email ?? "").trim() };
+            const p: any = byId.get(id);
+            const name = String(p?.fullName ?? "").trim() || "Cuenta sin nombre";
+            const email = String(p?.email ?? "").trim();
+            const access = (["ACTIVE", "INVITED", "INVITE_EXPIRED"].includes(p?.accessState) ? p.accessState : null) as AccessState | null;
+            const vm: PersonVm = { id, name, email, role: "CONDOMINO", status: p ? statusInOrg(p, orgId) : "ACTIVE", unit: null,
+              access, invitedAt: p?.invitedAt ?? null, inviteExpiresAt: p?.inviteExpiresAt ?? null };
+            return { id, name, email, vm };
           }));
         }
       } catch (e: any) {
@@ -63,6 +75,23 @@ export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
     }
   };
 
+  const resend = async (p: Person) => {
+    if (!unit || resending) return; // sin doble envío
+    setResending(p.id);
+    try {
+      await apiAuth(`/user/users/${encodeURIComponent(p.id)}/invite`, "POST", { boardName: boardName || null, unitIdentifier: unit.identifier || null });
+      toast.show(`Invitación reenviada a ${p.email || p.name}`);
+      setNonce((n) => n + 1);
+    } catch (e: any) {
+      console.warn("[ResidentsDialog] falló reenviar la invitación", e?.status ?? "");
+      if (e?.status === 409) { toast.show(`${p.name} ya activó su cuenta.`, "info"); setNonce((n) => n + 1); }
+      else if (e?.status === 429) toast.show("Ya enviamos varias invitaciones a esta persona. Espera unos minutos.", "error");
+      else toast.show("No pudimos enviar el correo. Inténtalo más tarde.", "error");
+    } finally {
+      setResending(null);
+    }
+  };
+
   // S10-05 (S10-REV-05): en pantallas angostas, nombre y correo a todo el ancho y "Quitar acceso" debajo
   const narrow = useWindowDimensions().width < layout.breakpointMobile;
   const title = unit ? `Personas con acceso a ${unit.identifier ?? "la unidad"}` : "";
@@ -85,6 +114,12 @@ export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
                       <Button testID={`unit-person-remove-${p.id}`} label="Quitar acceso" variant="secondary"
                         accessibilityLabel={`Quitar el acceso de ${p.name}`} onPress={() => { setRemoveError(null); setRemoving(p); }} />
                     );
+                    const resendBtn = canResendInvite(me, orgId, p.vm) ? (
+                      <Button testID={`resident-resend-${p.id}`} label="Reenviar invitación" variant="secondary" icon="mail-outline"
+                        accessibilityLabel={`Reenviar la invitación de ${p.name}`} loading={resending === p.id} loadingLabel="Enviando…"
+                        disabled={!!resending && resending !== p.id} onPress={() => resend(p)} />
+                    ) : null;
+                    const badge = p.vm.access && p.vm.access !== "ACTIVE" ? <AccessBadge person={p.vm} testID={`resident-status-${p.id}`} /> : null;
                     return narrow ? (
                       <ListRow key={p.id} testID={`unit-person-${p.id}`} leadingIcon="person-outline" title={p.name} titleLines={2}
                         last={i === people.length - 1}
@@ -93,12 +128,16 @@ export function ResidentsDialog({ unit, orgId, onClose, onAdd, onChanged }: {
                             <Text numberOfLines={1} ellipsizeMode="middle" style={[type.caption, { color: color.text.muted, alignSelf: "stretch" }]}>
                               {p.email || "Sin correo registrado"}
                             </Text>
+                            {badge}
+                            {resendBtn}
                             {removeBtn}
                           </View>
                         )} />
                     ) : (
                       <ListRow key={p.id} testID={`unit-person-${p.id}`} leadingIcon="person-outline" title={p.name} subtitle={p.email || "Sin correo registrado"}
-                        last={i === people.length - 1} trailing={removeBtn} />
+                        last={i === people.length - 1}
+                        footer={badge ?? undefined}
+                        trailing={resendBtn ? <View style={{ flexDirection: "row", gap: space[2] }}>{resendBtn}{removeBtn}</View> : removeBtn} />
                     );
                   })}
                 </View>

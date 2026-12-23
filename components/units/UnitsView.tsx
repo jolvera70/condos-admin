@@ -186,12 +186,13 @@ export function UnitsView({ orgId, boardId, boardName, mode, header }: {
             secondary={{ label: "Ahora no", onPress: () => setJustCreated(null), testID: "unit-created-later" }}>
             {`¿Quieres darle acceso al condómino de ${justCreated?.identifier ?? "la unidad"} ahora? También puedes hacerlo después con «Dar acceso».`}
           </Dialog>
-          <ResidentAccessDialog unit={access} orgId={orgId} onClose={() => setAccess(null)}
-            onDone={(warning) => {
-              const id = access?.identifier ?? "la unidad"; setAccess(null);
-              toast.show(warning ?? `Acceso creado para ${id}`, warning ? "error" : undefined); src.reload();
+          <ResidentAccessDialog unit={access} orgId={orgId} boardName={boardName} onClose={() => setAccess(null)}
+            onDone={(warning, email) => {
+              setAccess(null);
+              // S12-03: éxito → "Invitación enviada a {correo}"; si falló el correo (o el comité), aviso.
+              toast.show(warning ?? `Invitación enviada a ${email ?? "la persona"}`, warning ? "warning" : undefined); src.reload();
             }} />
-          <ResidentsDialog unit={access ? null : peopleUnit} orgId={orgId} onClose={() => setPeopleId(null)}
+          <ResidentsDialog unit={access ? null : peopleUnit} orgId={orgId} boardName={boardName} onClose={() => setPeopleId(null)}
             onAdd={(u) => setAccess(u)}
             onChanged={(u) => { setLocalRes((m) => ({ ...m, [u.id]: residentIds(u) })); toast.show("Acceso retirado"); src.reload(); }} />
         </>
