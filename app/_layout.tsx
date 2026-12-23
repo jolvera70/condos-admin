@@ -1,4 +1,6 @@
 // app/_layout.tsx (extracto)
+import { PrivacyGate } from "@/components/privacy/PrivacyGate";
+import { needsPrivacyAcceptance } from "@/content/avisoPrivacidad";
 import { api } from "@/lib/api";
 import { AuthStorage } from "@/lib/auth";
 import { landingRouteFor } from "@/lib/roles";
@@ -42,12 +44,20 @@ export default function RootLayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setToken]);
 
+  // S12 (Diseño §0.2): el grupo (public) (restablecer, definir contraseña, aviso de privacidad) se muestra con o sin
+  // sesión: la guardia no lo redirige ni a login ni a la landing.
+  const inPublic = segments[0] === "(public)";
   useEffect(() => {
     if (!boot) return;
     const inAuth = segments[0] === "(auth)";
+    if (segments[0] === "(public)") return;
     if (!token && !inAuth) router.replace("/login");
     if (token && inAuth) router.replace(landingRouteFor(me) as any);
   }, [boot, token, me, segments, router]);
+
+  // S12-04: con sesión y sin aceptar la versión vigente del aviso, la app completa queda detrás de PrivacyGate
+  // (SUPERADMIN exento). Las rutas públicas y de autenticación no se bloquean.
+  const gate = !!token && !inPublic && segments[0] !== "(auth)" && needsPrivacyAcceptance(me);
 
   const fontsReady = fontsLoaded || !!fontError || fontTimeout;
   return (
@@ -56,7 +66,7 @@ export default function RootLayout() {
       <Head><title>condomina</title></Head>
       {boot && fontsReady ? (
         <ToastProvider>
-          <Slot />
+          {gate ? <PrivacyGate /> : <Slot />}
         </ToastProvider>
       ) : null}
     </>

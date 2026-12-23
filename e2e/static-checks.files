@@ -107,3 +107,13 @@ app/(company)/board-finance-report.tsx
 app/(condomino)/finanzas.tsx
 components/reports/FinanceReportView.tsx
 lib/financeReport.ts
+# S12-02 / S12-03 / S12-04: recuperar y definir contraseña, invitaciones, aviso de privacidad
+app/(auth)/recuperar.tsx
+app/(public)/restablecer.tsx
+app/(public)/definir-contrasena.tsx
+app/(public)/aviso-de-privacidad.tsx
+components/auth/AuthLayout.tsx
+components/auth/TokenPasswordScreen.tsx
+components/privacy/PrivacyDocument.tsx
+components/privacy/PrivacyGate.tsx
+components/people/AccessBadge.tsx

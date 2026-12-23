@@ -1,5 +1,6 @@
 // e2e/fixtures/data.ts — datos de ejemplo de la especificación de Diseño (Sprint 3), tipados contra el contrato
 // real del frontend: si el contrato cambia, `tsc` falla aquí.
+import { PRIVACY_VERSION } from "../../content/avisoPrivacidad";
 import type { AttachmentDto, CommentDto, TaskDto } from "../../components/tasks/api";
 import type { AccountStatement, BillingSummary, ChargeDto, PaymentDto, PaymentInfo, StatementSummary } from "../../lib/types/api";
 
@@ -14,9 +15,10 @@ export function testJwt(sub: string): string {
 }
 
 export type Role = "CONDOMINO" | "ADMINISTRADOR" | "SUPERVISOR" | "OPERATIVO" | "SUPERADMIN";
-export function me(role: Role, name?: string | null) {
+// S12-04: por defecto el usuario ya aceptó la versión vigente del aviso de privacidad (si no, PrivacyGate bloquea).
+export function me(role: Role, name?: string | null, privacy: { acceptedVersion: string | null } | null = { acceptedVersion: PRIVACY_VERSION }) {
   return { id: `u-${role.toLowerCase()}`, email: `${role.toLowerCase()}@example.test`, name: name ?? null,
-    roles: [role], orgs: [{ orgId: ORG, role }] };
+    roles: [role], orgs: [{ orgId: ORG, role }], privacy };
 }
 
 export const units = [{ id: UNIT, boardId: BOARD, orgId: ORG, identifier: "Torre A-302", status: "ACTIVE" }];
