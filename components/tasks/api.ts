@@ -47,7 +47,7 @@ export type AttachmentDto = {
 /** S8-01 (BE-8.4): movimiento de evidencia en la bitácora de la tarea. */
 export type TaskEventDto = {
   id: string;
-  type: "EVIDENCE_REMOVED" | "EVIDENCE_PHASE_CHANGED" | (string & {});
+  type: "EVIDENCE_REMOVED" | "EVIDENCE_PHASE_CHANGED" | "ASSIGNEE_CLEARED" | (string & {});
   at: string;
   actorId?: string | null;
   /** Nombre para mostrar resuelto por el servidor (nunca correo ni id). */

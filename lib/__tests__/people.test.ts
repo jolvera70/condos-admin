@@ -105,3 +105,11 @@ describe("validación de invitación", () => {
     expect(emailProblem("nuevo@example.test", people)).toBeNull();
   });
 });
+
+describe("unitIndex con varias personas por unidad (S10-03)", () => {
+  it("todas las personas de residentUserIds quedan ligadas a su unidad", () => {
+    const idx = unitIndex([{ id: "b1", name: "Torres del Sol" }], { b1: [{ id: "x", identifier: "A-1", residentUserIds: ["c1", "c9"] }] });
+    expect(idx.get("c1")?.identifier).toBe("A-1");
+    expect(idx.get("c9")?.identifier).toBe("A-1");
+  });
+});

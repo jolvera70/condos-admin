@@ -2,7 +2,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import * as d from "../fixtures/data";
 import { assertDodVisual, fixClock, login, mockApi, type ApiMap } from "../fixtures/harness";
-import { A, NOW, T, adminQs, capture, noInternals, staffApi } from "../fixtures/staff";
+import { A, NOW, T, adminQs, capture, noInternals, people as staffPeople, staffApi, units as staffUnits } from "../fixtures/staff";
 
 async function open(page: Page, role: d.Role, url: string, over: ApiMap = {}) {
   await fixClock(page, NOW);
@@ -29,8 +29,10 @@ test("V-1 (1, 2, 3, 4, 8): operativo — badges sin enums, baja con confirmació
   // orden natural
   const titles = await page.getByTestId("units-table").innerText();
   expect(titles.indexOf("Casa 2")).toBeLessThan(titles.indexOf("Casa 10"));
-  await expect(page.getByTestId("units-table")).toContainText("Con acceso");
+  await expect(page.getByTestId("units-table")).toContainText("2 de 4"); // S10-03: personas con acceso
+  await expect(page.getByTestId("units-table")).toContainText("Sin acceso");
   await expect(page.getByTestId("units-table")).not.toContainText("Comité"); // el comité solo lo ve el admin
+  await expect(page.getByTestId("unit-access-btn-un2")).toHaveCount(0); // el operativo no da acceso
   await noInternals(page);
   await assertDodVisual(page);
   await capture(page, "op-unidades", info.project.name);
@@ -62,15 +64,20 @@ test("V-1 (1, 2, 3, 4, 8): operativo — badges sin enums, baja con confirmació
   expect(a.calls.find((c) => c.method === "POST")).toMatchObject({ path: `/board/boards/${T}/units`, body: { identifier: "Casa 11", ownerName: "Marta Gil" } });
 });
 
-test("V-1 (5, 6): administrador — Dar acceso valida la contraseña, 409 con texto propio y el reintento solo repite el PUT", async ({ page }, info) => {
+test("V-1 (5, 6) / S10-03: administrador — Dar acceso valida la contraseña, 409 con texto propio y el reintento solo repite la vinculación", async ({ page }, info) => {
   let userStatus = 409;
-  let putStatus = 500;
+  let linkStatus = 500;
   const a = await open(page, "ADMINISTRADOR", `/board-units?${adminQs()}`, {
     "POST /user/users": (route: Route) => { a.calls.push({ method: "POST", path: "/user/users", query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: userStatus, json: userStatus === 200 ? { id: "c-new" } : { message: "duplicate key" } }); },
-    "PUT /board/units/*": (route: Route) => { a.calls.push({ method: "PUT", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: putStatus, json: {} }); },
+    "POST /board/units/*/residents": (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: linkStatus, json: {} }); },
   });
   await expect(page.getByTestId("admin-units")).toContainText("Condominios");
   await expect(page.getByTestId("units-table")).toContainText("Comité");
+  await expect(page.getByTestId("units-table")).toContainText("2 de 4");
+  await expect(page.getByTestId("units-table")).toContainText("4 de 4");
+  // "Dar acceso" a la vista cuando hay lugar, también en móvil (S10-05, S10-REV-04)
+  await expect(page.getByTestId("unit-access-btn-un2")).toBeVisible();
+  await expect(page.getByTestId("unit-access-btn-un10")).toHaveCount(0); // 4 de 4: sin lugar
   await assertDodVisual(page);
   await capture(page, "admin-board-units", info.project.name);
   await action(page, "un2", "unit-access-un2", true);
@@ -97,19 +104,130 @@ test("V-1 (5, 6): administrador — Dar acceso valida la contraseña, 409 con te
   await expect(page.getByTestId("unit-access-error")).toContainText(unlinked);
   await expect(page.getByTestId("unit-access-email")).toHaveValue("jorge@example.test");
   await expect(page.getByTestId("unit-access-submit")).toContainText("Reintentar");
-  putStatus = 200;
+  linkStatus = 200;
   await page.getByTestId("unit-access-submit").click(); // "Reintentar"
   await expect(page.getByTestId("toast")).toContainText("Acceso creado para Casa 2");
   expect(a.calls.filter((c) => c.path === "/user/users").length).toBe(posts);
-  expect(a.calls.filter((c) => c.method === "PUT").at(-1)!.body).toEqual({ identifier: "Casa 2", ownerName: "Jorge Ruiz", residentUserId: "c-new", committeeMember: false });
-  // editar conserva el residentUserId
+  expect(a.calls.filter((c) => c.path === "/board/units/un2/residents").at(-1)!.body).toEqual({ userId: "c-new" });
+  expect(a.calls.filter((c) => c.method === "PUT")).toHaveLength(0); // sin comité: no hay PUT
+  // S10-03: editar ya no manda residentUserId (el acceso se da y se quita con /residents)
   await action(page, "un1", "unit-edit-un1", true);
   await expect(page.getByTestId("unit-form-committee")).toBeVisible();
   await page.getByTestId("unit-form-owner").fill("Lucía Pérez Gil");
   await page.getByTestId("unit-form-submit").click();
   await expect(page.getByTestId("toast").last()).toContainText("Cambios guardados");
-  expect(a.calls.filter((c) => c.method === "PUT").at(-1)).toMatchObject({ path: "/board/units/un1", body: { identifier: "Casa 1", ownerName: "Lucía Pérez Gil", residentUserId: "c1", committeeMember: true } });
+  expect(a.calls.filter((c) => c.method === "PUT").at(-1)).toMatchObject({ path: "/board/units/un1", body: { identifier: "Casa 1", ownerName: "Lucía Pérez Gil", committeeMember: true } });
+  expect(a.calls.filter((c) => c.method === "PUT").at(-1)!.body).not.toHaveProperty("residentUserId");
   await noInternals(page);
+});
+
+test("S10-03 (ARQ-69): personas con acceso — lista con nombre y correo, quitar con confirmación, 4 de 4 sin «Dar acceso», 409 y paso siguiente al agregar", async ({ page }, info) => {
+  let linkStatus = 409;
+  let removed = false; // el servidor ya no devuelve a c2 tras el DELETE
+  const a = await open(page, "ADMINISTRADOR", `/board-units?${adminQs()}`, {
+    [`GET /board/boards/${T}/units`]: (route: Route) => route.fulfill({ json: { content: staffUnits.map((u) => (u.id === "un1" && removed ? { ...u, residentUserIds: ["c1"] } : u)), last: true } }),
+    "DELETE /board/units/*/residents/*": (route: Route) => { removed = true; a.calls.push({ method: "DELETE", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: null }); return route.fulfill({ json: { ...staffUnits[0], residentUserIds: ["c1"] } }); },
+    "GET /user/users": { body: [...staffPeople, { id: "c2", fullName: "Mario Sánchez", email: "mario@example.test", orgs: [{ orgId: d.ORG, role: "CONDOMINO", status: "ACTIVE" }] }] },
+    "POST /board/boards/*/units": (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: 201, json: { id: "un-new", boardId: T, identifier: "Casa 11", residentUserIds: [], status: "ACTIVE" } }); },
+    "POST /board/units/*/residents": (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: linkStatus, json: {} }); },
+  });
+  await expect(page.getByTestId("units-table")).toBeVisible();
+  // lista de Casa 1 (2 de 4)
+  if (mobile(page)) await action(page, "un1", "unit-people-un1", true);
+  else await page.getByTestId("unit-access-count-un1").click();
+  const dlg = page.getByTestId("unit-people-dialog");
+  await expect(dlg).toContainText("Personas con acceso a Casa 1");
+  await expect(dlg).toContainText("2 de 4 personas");
+  await expect(page.getByTestId("unit-person-c1")).toContainText("Lucía Pérez");
+  await expect(page.getByTestId("unit-person-c1")).toContainText("lucia@example.test");
+  await expect(page.getByTestId("unit-person-c2")).toContainText("Mario Sánchez");
+  await expect(page.getByTestId("unit-people-add")).toBeVisible();
+  await assertDodVisual(page);
+  await capture(page, "admin-unit-people", info.project.name);
+  await noInternals(page);
+  // quitar acceso con confirmación
+  await page.getByTestId("unit-person-remove-c2").click();
+  await expect(page.getByTestId("unit-person-remove-dialog")).toContainText("¿Quitar el acceso de Mario Sánchez?");
+  await expect(page.getByTestId("unit-person-remove-dialog")).toContainText("Su cuenta no se borra.");
+  expect(a.calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+  await page.getByTestId("unit-person-remove-confirm").click();
+  await expect(page.getByTestId("toast")).toContainText("Acceso retirado");
+  expect(a.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/board/units/un1/residents/c2"]);
+  await expect(page.getByTestId("unit-people-count")).toContainText("1 de 4 personas");
+  await expect(page.getByTestId("unit-person-c2")).toHaveCount(0);
+  // "Dar acceso" desde la lista: 2.ª persona, sin la casilla del comité (es de la unidad)
+  await page.getByTestId("unit-people-add").click();
+  await expect(page.getByTestId("unit-access-slot")).toContainText("Será la persona 2 de 4");
+  await expect(page.getByTestId("unit-access-committee")).toHaveCount(0);
+  await page.getByTestId("unit-access-dialog").getByRole("button", { name: "Cancelar" }).click();
+  await page.getByTestId("unit-people-close").click();
+  // Casa 10: 4 de 4 → sin «Dar acceso» y con el aviso
+  if (mobile(page)) await action(page, "un10", "unit-people-un10", true);
+  else await page.getByTestId("unit-access-count-un10").click();
+  await expect(page.getByTestId("unit-people-full")).toContainText("ya tiene 4 personas con acceso");
+  await expect(page.getByTestId("unit-people-add")).toHaveCount(0);
+  await page.getByTestId("unit-people-close").click();
+  if (mobile(page)) await page.getByTestId("units-table-row-un10").click();
+  else await page.getByTestId("unit-menu-un10").click();
+  await expect(page.getByTestId("unit-access-un10")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // paso siguiente al agregar una unidad; el servidor responde 409 (llena) al vincular
+  await page.getByTestId("units-create").click();
+  await page.getByTestId("unit-form-identifier").fill("Casa 11");
+  await page.getByTestId("unit-form-submit").click();
+  await expect(page.getByTestId("unit-created-dialog")).toContainText("Unidad agregada");
+  await expect(page.getByTestId("unit-created-dialog")).toContainText("¿Quieres darle acceso al condómino de Casa 11 ahora?");
+  await page.getByTestId("unit-created-access").click();
+  await expect(page.getByTestId("unit-access-dialog")).toContainText("Dar acceso a Casa 11");
+  await page.getByTestId("unit-access-name").fill("Sofía Núñez");
+  await page.getByTestId("unit-access-email").fill("sofia@example.test");
+  await page.getByTestId("unit-access-password").fill("fresa-limon-tamarindo");
+  await page.getByTestId("unit-access-submit").click();
+  await expect(page.getByTestId("unit-access-error")).toContainText("la unidad ya tiene 4 personas con acceso");
+  linkStatus = 200;
+  await page.getByTestId("unit-access-submit").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Acceso creado para Casa 11");
+  expect(a.calls.filter((c) => c.path === "/board/units/un-new/residents").at(-1)!.body).toEqual({ userId: "c-new" });
+});
+
+test("S10-05 (S10-REV-04/05): en 390 px «Dar acceso» y «n de 4» están a la vista y «Personas con acceso» no corta nombre ni correo", async ({ page }, info) => {
+  test.skip(!mobile(page), "solo móvil");
+  const a = await open(page, "ADMINISTRADOR", `/board-units?${adminQs()}`, {
+    "GET /user/users": { body: [...staffPeople, { id: "c2", fullName: "Mario Sánchez", email: "mario@example.test", orgs: [{ orgId: d.ORG, role: "CONDOMINO", status: "ACTIVE" }] }] },
+  });
+  await expect(page.getByTestId("units-table")).toBeVisible();
+  const btn = page.getByTestId("unit-access-btn-un2");
+  await expect(btn).toBeVisible();
+  expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // el botón abre "Dar acceso" (no la hoja de acciones de la fila)
+  await btn.click();
+  await expect(page.getByTestId("unit-access-dialog")).toContainText("Dar acceso a Casa 2");
+  await expect(page.getByTestId("unit-menu")).not.toBeVisible();
+  await page.getByTestId("unit-access-dialog").getByRole("button", { name: "Cancelar" }).click();
+  // "2 de 4" abre "Personas con acceso"
+  await page.getByTestId("unit-access-count-un1").click();
+  const row = page.getByTestId("unit-person-c1");
+  await expect(row).toContainText("Lucía Pérez");
+  await expect(row).toContainText("lucia@example.test");
+  const clipped = (txt: string) => row.getByText(txt, { exact: true }).evaluate((el) => {
+    const e = el as HTMLElement;
+    return { clip: e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1, h: e.getBoundingClientRect().height,
+      lh: parseFloat(getComputedStyle(e).lineHeight) || 16 };
+  });
+  const name = await clipped("Lucía Pérez");
+  expect(name.clip).toBe(false);
+  const mail = await clipped("lucia@example.test");
+  expect(mail.clip).toBe(false);
+  expect(mail.h).toBeLessThan(mail.lh * 1.5); // una sola línea: el correo no se parte
+  // "Quitar acceso" queda debajo de nombre y correo
+  const nameBox = (await row.getByText("Lucía Pérez", { exact: true }).boundingBox())!;
+  const rmBox = (await page.getByTestId("unit-person-remove-c1").boundingBox())!;
+  expect(rmBox.y).toBeGreaterThan(nameBox.y + nameBox.height - 1);
+  expect(rmBox.height).toBeGreaterThanOrEqual(44);
+  await assertDodVisual(page);
+  await capture(page, "admin-unit-people-390-s10-05", info.project.name);
+  expect(a.calls.filter((c) => c.method !== "GET")).toHaveLength(0);
 });
 
 test("V-1 (7): supervisor con condominio ajeno → admin-board-forbidden; error y vacío", async ({ page }) => {

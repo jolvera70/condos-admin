@@ -134,6 +134,9 @@ export function IncidentFormDialog({ visible, unit, editing, onClose, onSaved }:
           {failed.length ? (
             <Banner tone="warning" testID="co-incident-photos-failed"
               message={`Tu reporte ya se envió, pero ${failed.length === 1 ? "una foto no se pudo subir" : `${failed.length} fotos no se pudieron subir`}. Puedes reintentar o terminar sin ${failed.length === 1 ? "ella" : "ellas"}.`} />
+          ) : uploading || !photos.every((p) => p.state === "done") ? (
+            // S10-05 (S10-REV-07): no decir "listo" mientras una foto sigue subiendo (también en un reintento)
+            <Banner tone="info" testID="co-incident-photos-uploading" message="Subiendo fotos…" />
           ) : (
             <Banner tone="success" testID="co-incident-photos-done" message="Listo: tu reporte ya tiene todas sus fotos." />
           )}

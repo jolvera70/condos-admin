@@ -26,3 +26,21 @@ describe("sortUnits / matchesUnit / activeCountText", () => {
     expect(activeCountText(3, "Torres")).toBe("3 activas en Torres");
   });
 });
+
+describe("S10-03 (ARQ-68): personas con acceso por unidad", () => {
+  const { residentIds, accessLabel, canAddResident, MAX_RESIDENTS } = require("../units");
+  it("lee la lista y, si el servidor es previo, el campo viejo", () => {
+    expect(residentIds({ id: "a", residentUserId: "c1", residentUserIds: ["c1", "c2"] })).toEqual(["c1", "c2"]);
+    expect(residentIds({ id: "a", residentUserId: "c1" })).toEqual(["c1"]);
+    expect(residentIds({ id: "a", residentUserIds: [] })).toEqual([]);
+    expect(residentIds(null)).toEqual([]);
+  });
+  it("'Sin acceso' / 'n de 4' y si hay lugar (solo unidades activas)", () => {
+    expect(MAX_RESIDENTS).toBe(4);
+    expect(accessLabel({ id: "a" })).toBe("Sin acceso");
+    expect(accessLabel({ id: "a", residentUserIds: ["c1", "c2"] })).toBe("2 de 4");
+    expect(canAddResident({ id: "a", residentUserIds: ["1", "2", "3"], status: "ACTIVE" })).toBe(true);
+    expect(canAddResident({ id: "a", residentUserIds: ["1", "2", "3", "4"], status: "ACTIVE" })).toBe(false);
+    expect(canAddResident({ id: "a", status: "INACTIVE" })).toBe(false);
+  });
+});

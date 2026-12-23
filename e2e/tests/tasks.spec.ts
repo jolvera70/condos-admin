@@ -281,3 +281,10 @@ test("S7-03 (D-6): error con Reintentar y vacío", async ({ page }) => {
   await page.getByTestId("my-tasks-error").getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByTestId("my-tasks-empty")).toBeVisible();
 });
+
+test("S10-04 (ARQ-51): 403 en Tareas del condominio → 'No tienes acceso a este condominio.' sin Reintentar", async ({ page }) => {
+  await openAdmin(page, { "GET /board/boards/*/tasks": { status: 403, body: {} } });
+  await expect(page.getByTestId("admin-board-forbidden")).toContainText("No tienes acceso a este condominio.");
+  await expect(page.getByRole("button", { name: "Reintentar" })).toHaveCount(0);
+  await expect(page.getByTestId("task-list-error")).toHaveCount(0);
+});

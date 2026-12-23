@@ -20,6 +20,7 @@ import { pickAndUploadFile } from "../../lib/attachments";
 import { currentPeriod } from "../../lib/billingStats";
 import { openFile } from "../../lib/files";
 import { apiAuth } from "../../lib/api";
+import { BoardForbidden } from "../../components/boards/useBoardScope";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
 
@@ -126,6 +127,10 @@ export default function BoardBillingScreen() {
   const [schDueDay, setSchDueDay] = useState("5");
   const [schError, setSchError] = useState<string | null>(null);
 
+  // S10-04 (ARQ-51): un 403 en cualquiera de las cargas → "No tienes acceso a este condominio." sin "Reintentar"
+  const [forbidden, setForbidden] = useState(false);
+  const deny = (e: any) => { if (e?.status === 403) setForbidden(true); };
+
   const loadSchedules = useCallback(async () => {
     if (!boardId || !orgId) return;
     setLoadingSchedules(true);
@@ -136,6 +141,7 @@ export default function BoardBillingScreen() {
       setSchedules(list);
     } catch (e: any) {
       console.warn("[BoardBilling] falló schedules", e?.status ?? "", e?.message ?? e);
+      deny(e);
       setSchedulesError(true);
     } finally {
       setLoadingSchedules(false);
@@ -179,6 +185,7 @@ export default function BoardBillingScreen() {
       setCharges(list);
     } catch (e: any) {
       console.warn("[BoardBilling] falló charges", e?.status ?? "", e?.message ?? e);
+      deny(e);
       setChargesError(true);
     } finally {
       setLoadingCharges(false);
@@ -202,6 +209,7 @@ export default function BoardBillingScreen() {
       setPendingTotal(typeof raw?.totalElements === "number" ? raw.totalElements : list.length);
     } catch (e: any) {
       console.warn("[BoardBilling] falló payments", e?.status ?? "", e?.message ?? e);
+      deny(e);
       setPendingError(true);
     } finally {
       setLoadingPending(false);
@@ -218,6 +226,7 @@ export default function BoardBillingScreen() {
       setUnits(list.map((u) => ({ id: String(u.id), identifier: u.identifier, status: u.status })));
     } catch (e: any) {
       console.warn("[BoardBilling] falló units", e?.status ?? "", e?.message ?? e);
+      deny(e);
     }
   }, [boardId]);
   const unitName = useCallback((id?: string) => units.find((u) => u.id === id)?.identifier ?? "Unidad", [units]);
@@ -764,6 +773,7 @@ export default function BoardBillingScreen() {
       <Head><title>{`Cobranza · ${name} · condomina`}</title></Head>
       <PageHeader breadcrumb={crumbs} title="Cobranza" subtitle={name} actions={headerActions} />
 
+      {forbidden ? <BoardForbidden /> : (
       <View style={{ gap: space[4] }}>
         {registerCard}
         <Tabs<TabId>
@@ -777,6 +787,7 @@ export default function BoardBillingScreen() {
         />
         {tab === "charges" ? chargesTab : tab === "reconciliation" ? reconciliationTab : scheduleTab}
       </View>
+      )}
 
       <Dialog visible={generateOpen} title="Generar cargos" onClose={() => !generating && setGenerateOpen(false)} testID="generate-dialog"
         secondary={{ label: "Cancelar", onPress: () => setGenerateOpen(false) }}

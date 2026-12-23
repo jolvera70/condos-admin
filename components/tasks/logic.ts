@@ -142,6 +142,9 @@ export function movementText(e: TaskEventDto): { title: string; body?: string; t
       ? { title: `Evidencia retirada por su autor, ${who}`, tone: "neutral", kind: "removed" }
       : { title: `Evidencia retirada por ${who}`, body: e.reason ? `Motivo: ${e.reason}` : undefined, tone: "warning", kind: "removed" };
   }
+  if (e.type === "ASSIGNEE_CLEARED") { // S10-04 (ARQ-48)
+    return { title: `${who} cambió el supervisor del condominio`, body: "La tarea quedó sin asignar.", tone: "neutral", kind: "moved" };
+  }
   if (e.type === "EVIDENCE_PHASE_CHANGED") {
     return { title: `${who} movió una foto de ${PHASE_NAME(e.fromPhase)} a ${PHASE_NAME(e.toPhase)}`, tone: "neutral", kind: "moved" };
   }

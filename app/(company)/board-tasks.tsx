@@ -17,6 +17,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
+import { BoardForbiddenContent } from "../../components/boards/useBoardScope";
 
 export default function BoardTasksScreen() {
   const params = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string; taskId?: string }>();
@@ -32,7 +33,7 @@ export default function BoardTasksScreen() {
 
   const [boardName, setBoardName] = useState(params.boardName ? String(params.boardName) : "");
   const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const [state, setState] = useState<"loading" | "error" | "ok">("loading");
+  const [state, setState] = useState<"loading" | "error" | "forbidden" | "ok">("loading");
   const { people: staff, userName, assigneeName } = useTaskPeople(orgId);
   const [tab, setTab] = useState<AdminTab>("active");
   const [q, setQ] = useState("");
@@ -44,9 +45,9 @@ export default function BoardTasksScreen() {
     try {
       setTasks(await listBoardTasks(boardId));
       setState("ok");
-    } catch (e) {
+    } catch (e: any) {
       console.error("No se pudieron cargar las tareas", e);
-      setState("error");
+      setState(e?.status === 403 ? "forbidden" : "error"); // S10-04 (ARQ-51)
     }
   }, [boardId]);
 
@@ -129,7 +130,9 @@ export default function BoardTasksScreen() {
         </View>
 
         {state === "loading" ? <View style={{ padding: space[4] }}><LoadingState variant="list" rows={5} /></View>
-          : state === "error" ? (
+          : state === "forbidden" ? (
+            <View style={{ padding: space[4] }}><BoardForbiddenContent /></View>
+          ) : state === "error" ? (
             <View style={{ padding: space[4] }}>
               <ErrorState testID="task-list-error" message="No pudimos cargar las tareas." onRetry={load} />
             </View>

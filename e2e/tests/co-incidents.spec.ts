@@ -93,7 +93,8 @@ test("CO-1 (4): reportar con 2 fotos; si falla una, el reporte existe y la foto 
   await expect(form).toContainText("No se pudo subir");
   await form.getByRole("button", { name: /Reintentar subir dos\.png/ }).click();
   await expect(page.getByTestId("co-incident-photos-done")).toBeVisible();
-  expect(completes).toBe(3);
+  // S10-05 (S10-REV-07): el contador lo incrementa la ruta simulada; se espera a que llegue a 3
+  await expect.poll(() => completes).toBe(3);
   await page.getByTestId("co-incident-form-finish").click();
   await expect(form).toHaveCount(0);
 });

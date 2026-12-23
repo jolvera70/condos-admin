@@ -1,15 +1,17 @@
 // components/units/UnitFormDialog.tsx — UI-PERSONAL V-1: agregar (los dos roles) y editar (admin) una unidad. Los datos
-// de la unidad van separados del acceso del condómino (ResidentAccessDialog). Al editar se manda el MISMO residentUserId.
+// de la unidad van separados del acceso del condómino (ResidentAccessDialog). S10-03: al editar ya NO se manda
+// residentUserId (las personas con acceso se dan y quitan con /residents); así un formulario abierto no devuelve el
+// acceso a alguien a quien otra persona se lo acaba de quitar.
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Banner, Checkbox, Dialog, TextField, space } from "@/theme";
 import { apiAuth } from "../../lib/api";
-import { IDENTIFIER_MAX, UnitDto, identifierProblem } from "../../lib/units";
+import { IDENTIFIER_MAX, UnitDto, identifierProblem, residentIds } from "../../lib/units";
 import type { StaffMode } from "../../lib/staffPermissions";
 
 export function UnitFormDialog({ visible, editing, boardId, all, mode, onClose, onSaved }: {
   visible: boolean; editing: UnitDto | null; boardId: string; all: UnitDto[]; mode: StaffMode;
-  onClose: () => void; onSaved: (edited: boolean) => void;
+  onClose: () => void; onSaved: (edited: boolean, created?: UnitDto) => void;
 }) {
   const [identifier, setIdentifier] = useState("");
   const [owner, setOwner] = useState("");
@@ -25,7 +27,7 @@ export function UnitFormDialog({ visible, editing, boardId, all, mode, onClose, 
 
   const problem = identifierProblem(identifier, all, editing?.id);
   const unchanged = !!editing && identifier.trim() === (editing.identifier ?? "") && owner.trim() === (editing.ownerName ?? "") && committee === !!editing.committeeMember;
-  const hasAccess = !!editing?.residentUserId;
+  const hasAccess = residentIds(editing).length > 0;
 
   const submit = async () => {
     setTouched(true);
@@ -35,13 +37,13 @@ export function UnitFormDialog({ visible, editing, boardId, all, mode, onClose, 
     try {
       if (editing) {
         await apiAuth(`/board/units/${encodeURIComponent(editing.id)}`, "PUT", {
-          identifier: identifier.trim(), ownerName: owner.trim() || undefined,
-          residentUserId: editing.residentUserId ?? undefined, committeeMember: hasAccess ? committee : false,
+          identifier: identifier.trim(), ownerName: owner.trim() || undefined, committeeMember: hasAccess ? committee : false,
         });
+        onSaved(true);
       } else {
-        await apiAuth(`/board/boards/${encodeURIComponent(boardId)}/units`, "POST", { identifier: identifier.trim(), ownerName: owner.trim() || undefined });
+        const created: any = await apiAuth(`/board/boards/${encodeURIComponent(boardId)}/units`, "POST", { identifier: identifier.trim(), ownerName: owner.trim() || undefined });
+        onSaved(false, created?.id ? { ...created, id: String(created.id) } : undefined);
       }
-      onSaved(!!editing);
     } catch (e: any) {
       console.warn("[UnitFormDialog] falló guardar", e?.status ?? "");
       setError(e?.status === 403 ? "No tienes permiso para hacer este cambio."

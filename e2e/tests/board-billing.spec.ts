@@ -207,3 +207,13 @@ test("S5-03 (D-6): sin pagos por conciliar → 'No hay pagos por conciliar'; err
   await page.getByTestId("billing-tab-reconciliation").click();
   await expect(page.getByTestId("billing-reconciliation-empty")).toContainText("No hay pagos por conciliar");
 });
+
+test("S10-04 (ARQ-51): 403 en Cobranza → 'No tienes acceso a este condominio.' sin Reintentar", async ({ page }) => {
+  await open(page, {
+    "GET /billing/boards/*/schedules": { status: 403, body: {} },
+    "GET /billing/charges": { status: 403, body: {} },
+    "GET /billing/payments": { status: 403, body: {} },
+  });
+  await expect(page.getByTestId("admin-board-forbidden")).toContainText("No tienes acceso a este condominio.");
+  await expect(page.getByRole("button", { name: "Reintentar" })).toHaveCount(0);
+});

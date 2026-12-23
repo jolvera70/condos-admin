@@ -77,3 +77,12 @@ describe("S8-01: motivo y bitácora de evidencia", () => {
     expect(movementText({ ...base, type: "OTRO" })).toBeNull();
   });
 });
+
+describe("S10-04 (ARQ-48): actividad al cambiar el supervisor", () => {
+  it("ASSIGNEE_CLEARED se lee en español", () => {
+    const { movementText } = require("../logic");
+    const r = movementText({ id: "e", type: "ASSIGNEE_CLEARED", at: "2026-12-22T20:00:00Z", actorName: "Ana Ruiz" });
+    expect(r?.title).toBe("Ana Ruiz cambió el supervisor del condominio");
+    expect(r?.body).toBe("La tarea quedó sin asignar.");
+  });
+});
