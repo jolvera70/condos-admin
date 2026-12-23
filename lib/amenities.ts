@@ -160,3 +160,76 @@ export function amenityPayload(f: AmenityForm) {
     ] : undefined,
   };
 }
+
+/* ------------------------------ UI-CONDOMINO CO-2: reservar ------------------------------ */
+
+export type AvailabilityDto = {
+  remaining?: number | null; unitAlreadyReservedToday?: boolean; allSlots?: string[] | null; takenSlots?: string[] | null;
+  blocked?: boolean; blockReason?: string | null;
+};
+
+/** Último día que se puede reservar ("YYYY-MM-DD"), o undefined si el área no tiene límite de anticipación. */
+export function maxBookingDate(today: string, advanceBookingDays?: number | null): string | undefined {
+  return advanceBookingDays != null && advanceBookingDays >= 0 ? addDays(today, advanceBookingDays) : undefined;
+}
+
+/** "HH:mm" + minutos → "HH:mm" (sin pasar de 24:00). */
+export function slotEnd(start: string, minutes?: number | null): string | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(start);
+  if (!m || !minutes) return null;
+  const total = Math.min(24 * 60, Number(m[1]) * 60 + Number(m[2]) + minutes);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** "10:00–11:00", "Desde las 10:00" o "Todo el día". */
+export function timeRangeLabel(start?: string | null, end?: string | null): string {
+  if (start && end) return `${start}–${end}`;
+  if (start) return `Desde las ${start}`;
+  return "Todo el día";
+}
+
+const WEEKDAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+/** "2026-12-28" → "lun 28 dic 2026" (fecha de negocio: no depende de la zona del dispositivo). */
+export function dayLabel(iso?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
+  if (!m) return "—";
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return `${WEEKDAYS[t.getUTCDay()]} ${t.getUTCDate()} ${MONTHS_SHORT[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
+}
+
+export type ReservationForm = { date: string; startTime: string; people: string; note: string };
+export type ReservationProblems = Partial<Record<keyof ReservationForm, string>>;
+export const RESERVATION_NOTE_MAX = 200;
+
+/** Validación del Dialog "Reservar": fecha dentro de la ventana, horario si el área usa horarios, personas y nota. */
+export function reservationProblems(f: ReservationForm, a: Pick<AmenityDto, "advanceBookingDays" | "maxPeoplePerReservation">, today: string,
+  slots: string[]): ReservationProblems {
+  const p: ReservationProblems = {};
+  const max = maxBookingDate(today, a.advanceBookingDays);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) p.date = "Elige una fecha.";
+  else if (f.date < today) p.date = "Elige una fecha de hoy en adelante.";
+  else if (max && f.date > max) p.date = `Solo puedes reservar con hasta ${a.advanceBookingDays} días de anticipación.`;
+  if (slots.length > 0 && !f.startTime) p.startTime = "Elige un horario.";
+  const n = Number(f.people);
+  if (!/^\d+$/.test(f.people.trim()) || n < 1) p.people = "Escribe cuántas personas asistirán (1 o más).";
+  else if (a.maxPeoplePerReservation && n > a.maxPeoplePerReservation) p.people = `El máximo es ${a.maxPeoplePerReservation} personas.`;
+  if (f.note.length > RESERVATION_NOTE_MAX) p.note = `Máximo ${RESERVATION_NOTE_MAX} caracteres.`;
+  return p;
+}
+
+/** Mis reservas de UNA unidad: próximas (confirmadas desde hoy, ascendente) y anteriores o canceladas (descendente). */
+export function splitMyReservations<T extends ReservationDto>(list: T[], unitId: string, today: string): { upcoming: T[]; past: T[] } {
+  const mine = list.filter((r) => String(r.unitId ?? "") === unitId);
+  const upcoming = sortReservations(mine.filter((r) => canCancelReservation(r, today)));
+  const past = sortReservations(mine.filter((r) => !canCancelReservation(r, today))).reverse();
+  return { upcoming, past };
+}
+
+/** Texto del error al reservar o cambiar (nunca el mensaje crudo del servidor). */
+export function reservationSaveError(status?: number): string {
+  if (status === 409) return "Ese horario o ese día ya no está disponible. Elige otro.";
+  if (status === 403) return "No tienes permiso para hacer este cambio.";
+  if (status === 400) return "Revisa la fecha, el horario y las personas e inténtalo de nuevo.";
+  return "No pudimos guardar la reservación. Inténtalo de nuevo.";
+}

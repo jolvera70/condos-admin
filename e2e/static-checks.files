@@ -98,3 +98,6 @@ app/(condomino)/comunicados.tsx
 app/(condomino)/incidencias.tsx
 components/incidents/IncidentDialogs.tsx
 lib/incidents.ts
+app/(condomino)/reservas.tsx
+components/amenities/ReservationDialog.tsx
+lib/amenities.ts
