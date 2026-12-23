@@ -20,6 +20,8 @@ export function ReservationDialog({ visible, amenity, unit, existing, onClose, o
   onClose: () => void; onDone: (edited: boolean) => void;
 }) {
   const today = todayCdmx();
+  // CO-REV-02: hora actual en CDMX ("HH:MM") para no ofrecer horarios que ya pasaron hoy.
+  const nowHHMM = new Intl.DateTimeFormat("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
   const [date, setDate] = useState(today);
   const [startTime, setStartTime] = useState("");
   const [people, setPeople] = useState("1");
@@ -105,10 +107,11 @@ export function ReservationDialog({ visible, amenity, unit, existing, onClose, o
             <View accessibilityRole={"radiogroup" as any} aria-labelledby="co-res-slots-label" testID="co-res-slots"
               style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
               {slots.map((s) => {
-                const busy = taken.has(s);
+                const past = date === today && s <= nowHHMM;
+                const busy = taken.has(s) || past;
                 const selected = startTime === s;
                 const end = slotEnd(s, amenity?.slotDurationMinutes);
-                const label = `${s}${end ? `–${end}` : ""}${busy ? " · Ocupado" : ""}`;
+                const label = `${s}${end ? `–${end}` : ""}${past ? " · Ya pasó" : taken.has(s) ? " · Ocupado" : ""}`;
                 return (
                   <Pressable key={s} testID={`co-res-slot-${s}`} disabled={busy} onPress={() => setStartTime(s)}
                     accessibilityRole={"radio" as any} aria-checked={selected} accessibilityState={{ checked: selected, disabled: busy }}

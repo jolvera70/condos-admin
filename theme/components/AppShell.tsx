@@ -191,7 +191,7 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
           </View>
         )}
 
-        <Modal visible={drawerOpen} transparent animationType="fade" onRequestClose={() => setDrawerOpen(false)}>
+        <Modal visible={drawerOpen} transparent animationType="none" onRequestClose={() => setDrawerOpen(false)}>
           <View style={{ flex: 1, flexDirection: "row" }}>
             <View testID="app-drawer" style={{ width: 280, maxWidth: "85%", backgroundColor: color.bg.surface, padding: space[4], paddingTop: space[5] }}>
               <View style={{ position: "absolute", top: space[3], right: space[2], zIndex: 1 }}>

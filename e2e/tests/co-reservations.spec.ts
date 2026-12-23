@@ -6,8 +6,17 @@ import { assertDodVisual } from "../fixtures/harness";
 import { B1, availability, gotoCondo, openCondo, pickUnit } from "../fixtures/condo";
 import { capture, noInternals } from "../fixtures/staff";
 
+// CO-REV-02: los horarios de hoy que ya pasaron se deshabilitan. `openCondo` fija las 21:00 CDMX (todos los horarios
+// de hoy ya pasaron); para elegir horarios, estas pruebas pasan a las 07:00 CDMX del mismo día.
+const MORNING = new Date("2026-12-22T13:00:00Z");
+async function open(page: Parameters<typeof openCondo>[0], over?: Parameters<typeof openCondo>[1]) {
+  const a = await openCondo(page, over);
+  await page.clock.setFixedTime(MORNING);
+  return a;
+}
+
 test("CO-2 (1, 2, 5): reservar — mínimo hoy en CDMX, ocupados no elegibles con el teclado, POST y Toast", async ({ page }, info) => {
-  const a = await openCondo(page);
+  const a = await open(page);
   await gotoCondo(page, "reservas");
   await expect(page.getByTestId("co-amenity-am1")).toBeVisible();
   await expect(page.getByTestId("co-amenity-am1")).toContainText("Hasta 10 personas");
@@ -51,7 +60,7 @@ test("CO-2 (1, 2, 5): reservar — mínimo hoy en CDMX, ocupados no elegibles co
 test("CO-2: día bloqueado y unidad con reservación ese día deshabilitan Confirmar; 409 con texto propio", async ({ page }) => {
   let avail: Record<string, unknown> = availability({ blocked: true, blockReason: "Navidad" });
   let postStatus = 409;
-  await openCondo(page, {
+  await open(page, {
     "GET /board/amenities/*/availability": (route) => route.fulfill({ json: avail }),
     "POST /board/amenities/*/reservations": (route) => route.fulfill({ status: postStatus, json: { message: "texto del servidor" } }),
   });
@@ -75,7 +84,7 @@ test("CO-2: día bloqueado y unidad con reservación ese día deshabilitan Confi
 });
 
 test("CO-2 (3, 4): Mis reservas solo de la unidad; cancelar pide confirmación; cambiar con PATCH", async ({ page }, info) => {
-  const a = await openCondo(page);
+  const a = await open(page);
   await gotoCondo(page, "reservas");
   await page.getByTestId("co-res-tab-mine").click();
   await expect(page.getByTestId("co-res-tab-mine")).toContainText("Mis reservas (1)");
@@ -126,7 +135,7 @@ test("CO-2 (3, 4): Mis reservas solo de la unidad; cancelar pide confirmación; 
 
 test("CO-2: errores por fuente y vacíos", async ({ page }) => {
   let fail = true;
-  await openCondo(page, {
+  await open(page, {
     [`GET /board/boards/${B1}/amenities`]: (route) => route.fulfill(fail ? { status: 500, json: {} } : { status: 200, json: [] }),
     "GET /board/reservations/mine": { body: [] },
   });
@@ -139,4 +148,17 @@ test("CO-2: errores por fuente y vacíos", async ({ page }) => {
   await page.getByTestId("co-mine-empty").getByRole("button", { name: "Reservar un área" }).click();
   await page.getByTestId("co-amenities-error").getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByTestId("co-amenities-empty")).toContainText("Tu condominio aún no tiene áreas comunes para reservar");
+});
+
+
+test("CO-REV-02: a las 21:00 CDMX el mínimo sigue siendo hoy y los horarios de hoy salen 'Ya pasó'", async ({ page }) => {
+  await openCondo(page); // reloj de la especificación: 22 dic 21:00 CDMX (en UTC ya es 23)
+  await gotoCondo(page, "reservas");
+  await page.getByTestId("co-amenity-book-am1").click();
+  await expect(page.getByTestId("co-res-date")).toHaveAttribute("min", "2026-12-22");
+  for (const s of ["09:00", "11:00"]) {
+    const slot = page.getByTestId(`co-res-slot-${s}`);
+    await expect(slot).toHaveAttribute("aria-disabled", "true");
+    await expect(slot).toContainText("Ya pasó");
+  }
 });

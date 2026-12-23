@@ -43,7 +43,7 @@ function Finance({ unit }: { unit: MyUnit }) {
     return (
       <View style={{ gap: space[3] }}>
         <Text testID="co-finance-percent" style={[type.display, { color: color.text.primary, fontVariant: ["tabular-nums"] }]}>{`${Math.round(pct)} %`}</Text>
-        <CollectionBar value={pct} name="tu condominio" />
+        <CollectionBar value={pct} name="tu condominio" showLabel={false} />
         <Text testID="co-finance-amounts" style={[type.body, { color: color.text.secondary }]}>
           {`Se han cobrado ${formatMoney(src.data.collected)} de ${formatMoney(billed)} en cuotas.`}
         </Text>
