@@ -64,10 +64,11 @@ test("V-1 (1, 2, 3, 4, 8): operativo — badges sin enums, baja con confirmació
   expect(a.calls.find((c) => c.method === "POST")).toMatchObject({ path: `/board/boards/${T}/units`, body: { identifier: "Casa 11", ownerName: "Marta Gil" } });
 });
 
-test("V-1 (5, 6) / S10-03: administrador — Dar acceso valida la contraseña, 409 con texto propio y el reintento solo repite la vinculación", async ({ page }, info) => {
+test("V-1 (5, 6) / S10-03 / S12-03: administrador — Dar acceso por invitación (sin contraseña), 409 con texto propio, el reintento solo repite la vinculación y el correo va después", async ({ page }, info) => {
   let userStatus = 409;
   let linkStatus = 500;
   const a = await open(page, "ADMINISTRADOR", `/board-units?${adminQs()}`, {
+    "POST /user/users/*/invite": (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: 202, json: { sent: true } }); },
     "POST /user/users": (route: Route) => { a.calls.push({ method: "POST", path: "/user/users", query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: userStatus, json: userStatus === 200 ? { id: "c-new" } : { message: "duplicate key" } }); },
     "POST /board/units/*/residents": (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status: linkStatus, json: {} }); },
   });
@@ -82,12 +83,17 @@ test("V-1 (5, 6) / S10-03: administrador — Dar acceso valida la contraseña, 4
   await capture(page, "admin-board-units", info.project.name);
   await action(page, "un2", "unit-access-un2", true);
   await expect(page.getByTestId("unit-access-name")).toHaveValue("Jorge Ruiz");
-  await page.getByTestId("unit-access-email").fill("jorge@example.test");
-  await page.getByTestId("unit-access-password").fill("123");
+  // S12-03 (Diseño §2.3): sin contraseña temporal; el texto explica el correo de 72 h
+  await expect(page.getByTestId("unit-access-password")).toHaveCount(0);
+  await expect(page.getByTestId("unit-access-dialog")).toContainText("Le enviaremos un correo para que defina su contraseña");
+  await expect(page.getByTestId("unit-access-submit")).toContainText("Enviar invitación");
+  await page.getByTestId("unit-access-email").fill("jorge@");
   await page.getByTestId("unit-access-submit").click();
-  await expect(page.getByTestId("unit-access-dialog")).toContainText("al menos 10 caracteres");
+  await expect(page.getByTestId("unit-access-dialog")).toContainText("Escribe un correo válido");
   expect(a.calls.filter((c) => c.path === "/user/users")).toHaveLength(0);
-  await page.getByTestId("unit-access-password").fill("fresa-limon-tamarindo");
+  await assertDodVisual(page);
+  await capture(page, "dar-acceso-invitacion", info.project.name);
+  await page.getByTestId("unit-access-email").fill("jorge@example.test");
   await page.getByTestId("unit-access-submit").click();
   await expect(page.getByTestId("unit-access-error")).toContainText("Ya existe una cuenta con ese correo.");
   await expect(page.getByTestId("unit-access-dialog")).not.toContainText("duplicate key");
@@ -96,7 +102,9 @@ test("V-1 (5, 6) / S10-03: administrador — Dar acceso valida la contraseña, 4
   const unlinked = "La cuenta ya se creó, pero falta vincularla a la unidad. Pulsa «Reintentar»";
   await expect(page.getByTestId("unit-access-error")).toContainText(unlinked);
   const posts = a.calls.filter((c) => c.path === "/user/users").length;
-  expect(a.calls.filter((c) => c.path === "/user/users").at(-1)!.body).toMatchObject({ email: "jorge@example.test", role: "CONDOMINO", provisionAccount: true, orgId: d.ORG });
+  expect(a.calls.filter((c) => c.path === "/user/users").at(-1)!.body).toMatchObject({ email: "jorge@example.test", role: "CONDOMINO", provisionAccount: true, orgId: d.ORG, sendInvite: false });
+  expect(a.calls.filter((c) => c.path === "/user/users").at(-1)!.body).not.toHaveProperty("tempPassword");
+  expect(a.calls.filter((c) => c.path.endsWith("/invite"))).toHaveLength(0); // sin vincular, no se invita
   // OC-REV-02: cerrar y reabrir conserva la cuenta creada; el reintento NO repite el POST (evita el 409 y la cuenta huérfana)
   await page.getByTestId("unit-access-dialog").getByRole("button", { name: "Cancelar" }).click();
   await expect(page.getByTestId("unit-access-dialog")).toHaveCount(0);
@@ -106,9 +114,13 @@ test("V-1 (5, 6) / S10-03: administrador — Dar acceso valida la contraseña, 4
   await expect(page.getByTestId("unit-access-submit")).toContainText("Reintentar");
   linkStatus = 200;
   await page.getByTestId("unit-access-submit").click(); // "Reintentar"
-  await expect(page.getByTestId("toast")).toContainText("Acceso creado para Casa 2");
+  await expect(page.getByTestId("toast")).toContainText("Invitación enviada a jorge@example.test");
   expect(a.calls.filter((c) => c.path === "/user/users").length).toBe(posts);
   expect(a.calls.filter((c) => c.path === "/board/units/un2/residents").at(-1)!.body).toEqual({ userId: "c-new" });
+  // paso 3: la invitación, DESPUÉS de vincular, con la unidad y el condominio para el correo
+  const order = a.calls.map((c) => c.path);
+  expect(order.lastIndexOf("/user/users/c-new/invite")).toBeGreaterThan(order.lastIndexOf("/board/units/un2/residents"));
+  expect(a.calls.find((c) => c.path === "/user/users/c-new/invite")!.body).toMatchObject({ unitIdentifier: "Casa 2" });
   expect(a.calls.filter((c) => c.method === "PUT")).toHaveLength(0); // sin comité: no hay PUT
   // S10-03: editar ya no manda residentUserId (el acceso se da y se quita con /residents)
   await action(page, "un1", "unit-edit-un1", true);
@@ -181,13 +193,37 @@ test("S10-03 (ARQ-69): personas con acceso — lista con nombre y correo, quitar
   await expect(page.getByTestId("unit-access-dialog")).toContainText("Dar acceso a Casa 11");
   await page.getByTestId("unit-access-name").fill("Sofía Núñez");
   await page.getByTestId("unit-access-email").fill("sofia@example.test");
-  await page.getByTestId("unit-access-password").fill("fresa-limon-tamarindo");
   await page.getByTestId("unit-access-submit").click();
   await expect(page.getByTestId("unit-access-error")).toContainText("la unidad ya tiene 4 personas con acceso");
   linkStatus = 200;
   await page.getByTestId("unit-access-submit").click();
-  await expect(page.getByTestId("toast").last()).toContainText("Acceso creado para Casa 11");
+  // S12-03 (Diseño §2.3, criterio 4): el correo falla (no simulado) → la unidad queda con la persona y se avisa
+  await expect(page.getByTestId("toast").last()).toContainText("Acceso creado para Casa 11, pero no pudimos enviar el correo. Reenvía la invitación desde «Personas con acceso».");
   expect(a.calls.filter((c) => c.path === "/board/units/un-new/residents").at(-1)!.body).toEqual({ userId: "c-new" });
+});
+
+test("S12-03: personas con acceso — «Invitación pendiente» y «Reenviar invitación» (sin doble envío; 429 con texto propio)", async ({ page }, info) => {
+  let status = 202;
+  const a = await open(page, "ADMINISTRADOR", `/board-units?${adminQs()}`, {
+    "GET /user/users": { body: [...staffPeople, { id: "c2", fullName: "Mario Sánchez", email: "mario@example.test", orgs: [{ orgId: d.ORG, role: "CONDOMINO", status: "ACTIVE" }], accessState: "INVITED", invitedAt: "2026-12-15T18:00:00Z", inviteExpiresAt: "2026-12-18T18:00:00Z" }] },
+    "POST /user/users/*/invite": (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), query: "", body: route.request().postDataJSON() }); return route.fulfill({ status, json: { sent: true } }); },
+  });
+  await expect(page.getByTestId("units-table")).toBeVisible();
+  if (mobile(page)) await action(page, "un1", "unit-people-un1", true);
+  else await page.getByTestId("unit-access-count-un1").click();
+  const dlg = page.getByTestId("unit-people-dialog");
+  await expect(dlg.getByTestId("resident-status-c2")).toContainText("Invitación pendiente");
+  await expect(dlg.getByTestId("resident-resend-c1")).toHaveCount(0); // c1 sin invitación pendiente
+  await assertDodVisual(page);
+  await capture(page, "personas-con-acceso-invitacion", info.project.name);
+  await dlg.getByTestId("resident-resend-c2").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Invitación reenviada a mario@example.test");
+  expect(a.calls.filter((c) => c.path === "/user/users/c2/invite")).toHaveLength(1);
+  expect(a.calls.find((c) => c.path === "/user/users/c2/invite")!.body).toMatchObject({ unitIdentifier: "Casa 1" });
+  status = 429;
+  await dlg.getByTestId("resident-resend-c2").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Ya enviamos varias invitaciones a esta persona. Espera unos minutos.");
+  await noInternals(page);
 });
 
 test("S10-05 (S10-REV-04/05): en 390 px «Dar acceso» y «n de 4» están a la vista y «Personas con acceso» no corta nombre ni correo", async ({ page }, info) => {

@@ -5,13 +5,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import Head from "expo-router/head";
-import React, { useCallback, useState } from "react";
-import { Keyboard, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
-import { apiAuth, login } from "../../lib/api";
+import React, { useCallback, useEffect, useState } from "react";
+import { Keyboard, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { AuthLayout, TextLink } from "@/components/auth/AuthLayout";
+import { setPrefillEmail, takeLoginNotice } from "@/lib/authFlow";
+import { api, login } from "../../lib/api";
 import { AuthStorage } from "../../lib/auth";
 import { landingRouteFor } from "../../lib/roles";
 import { useApp } from "../../lib/store";
-import { Banner, Button, TextField, Wordmark, color, layout, radius, space, type, webFocus } from "@/theme";
+import { Banner, Button, TextField, color, layout, radius, space, type, webFocus } from "@/theme";
 
 type LoginError = { tone: "error" | "warning"; title?: string; message: string } | null;
 
@@ -24,7 +26,8 @@ const BENEFITS = [
 function errorFor(status?: number): LoginError {
   // 401 y 404 (usuario inexistente) → el mismo mensaje: no permite enumerar cuentas.
   if (status === 401 || status === 404 || status === 403) {
-    return { tone: "error", title: "No pudimos iniciar sesión.", message: "El correo o la contraseña no coinciden. Revísalos e inténtalo de nuevo." };
+    // S12-02 (Diseño §1.2): guía hacia "¿Olvidaste tu contraseña?".
+    return { tone: "error", title: "No pudimos iniciar sesión.", message: "El correo o la contraseña no coinciden. Revísalos o usa «¿Olvidaste tu contraseña?»." };
   }
   // S3-12 (SEC-12): límite de intentos de Traefik.
   if (status === 429) return { tone: "warning", message: "Demasiados intentos. Espera un minuto e inténtalo de nuevo." };
@@ -42,6 +45,19 @@ export default function Login() {
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState<LoginError>(null);
   const [busy, setBusy] = useState(false);
+  // S12-02/03: al volver de restablecer o definir la contraseña, aviso de éxito y correo precargado (si lo hay).
+  const [notice, setNotice] = useState(false);
+  useEffect(() => {
+    const n = takeLoginNotice();
+    if (n) {
+      setNotice(true);
+      if (n.email) setEmail(n.email);
+    }
+  }, []);
+  const forgot = () => {
+    setPrefillEmail(email);
+    router.push("/recuperar" as any);
+  };
 
   const entrar = useCallback(async () => {
     if (busy) return; // sin doble envío (doble clic o Enter repetido)
@@ -55,11 +71,14 @@ export default function Login() {
     try {
       const res = await login(email.trim().toLowerCase(), password);
       if (!res?.token) throw Object.assign(new Error("sin token"), { status: 500 });
+      // S12-06 (S12-REV-01): primero /auth/me con el token en mano; la sesión (store y almacenamiento) se guarda solo
+      // si llegó `me`. Si /me falla no queda token: nunca se entra a la app sin pasar por la PrivacyGate.
+      const me = await api("/auth/me", "GET", undefined, res.token);
+      if (!me) throw Object.assign(new Error("sin me"), { status: 500 });
       // "Mantener mi sesión iniciada": desmarcada, el token no se persiste (solo vive en memoria).
       if (remember) await AuthStorage.set(res.token);
       else await AuthStorage.clear();
       setToken(res.token);
-      const me = await apiAuth("/auth/me", "GET");
       setMe(me);
       setPassword("");
       router.replace(landingRouteFor(me) as any);
@@ -82,6 +101,11 @@ export default function Login() {
         <Text accessibilityRole="header" aria-level={1} style={[type.h1, { color: color.text.primary }]}>Inicia sesión</Text>
         <Text style={[type.body, { color: color.text.muted }]}>Entra con el correo que registró tu administración.</Text>
       </View>
+      {notice && !error && (
+        <View testID="login-notice">
+          <Banner tone="success" message="Tu contraseña quedó guardada. Inicia sesión con ella." />
+        </View>
+      )}
       {error && (
         <View testID="login-error">
           <Banner tone={error.tone} title={error.title} message={error.message} />
@@ -110,6 +134,10 @@ export default function Login() {
         onSubmitEditing={entrar}
         returnKeyType="go"
       />
+      {/* S12-02 (Diseño §1.2): bajo la contraseña; a la derecha en escritorio, en su línea a la izquierda en móvil. */}
+      <View style={{ marginTop: -space[3] }}>
+        <TextLink testID="login-forgot" label="¿Olvidaste tu contraseña?" onPress={forgot} align={isMobile ? "flex-start" : "flex-end"} />
+      </View>
       <Pressable
         testID="login-remember"
         onPress={() => setRemember((r) => !r)}
@@ -128,58 +156,37 @@ export default function Login() {
         <Text style={[type.caption, { color: color.text.muted, textAlign: "center" }]}>
           ¿Eres condómino y no tienes cuenta? Pide tu invitación a la administración de tu condominio.
         </Text>
-        <Text style={[type.caption, { color: color.text.muted, textAlign: "center" }]}>
-          Al continuar aceptas los Términos de uso y el Aviso de privacidad
-        </Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center" }}>
+          <Text style={[type.caption, { color: color.text.muted }]}>Consulta nuestro </Text>
+          <TextLink testID="login-privacy-link" label="Aviso de privacidad" onPress={() => router.push("/aviso-de-privacidad" as any)} />
+        </View>
       </View>
     </View>
   );
 
   const head = <Head><title>Iniciar sesión · condomina</title></Head>;
 
-  if (isMobile) {
-    return (
-      <View style={{ flex: 1, backgroundColor: color.bg.page }}>
-        {head}
-        <View style={{ height: 72, backgroundColor: color.bg.brand, justifyContent: "center", paddingHorizontal: space[6] }}>
-          <Wordmark inverse />
-        </View>
-        <ScrollView contentContainerStyle={{ padding: space[6] }} keyboardShouldPersistTaps="handled">{form}</ScrollView>
+  const panel = (
+    <View style={{ gap: space[5], maxWidth: 480 }}>
+      <Text style={[type.h1, { fontSize: 34, lineHeight: 42, color: color.text.onBrand }]}>La administración de tu condominio, clara y al día.</Text>
+      <Text style={[type.body, { color: color.text.onBrandMuted }]}>
+        Cuotas, estados de cuenta, reservas e incidencias en un solo lugar, para administradores y condóminos.
+      </Text>
+      <View style={{ gap: space[3] }}>
+        {BENEFITS.map((b) => (
+          <View key={b} style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+            <Ionicons name="checkmark-circle" size={20} color={color.text.onBrandMuted} />
+            <Text style={[type.body, { color: color.text.onBrand }]}>{b}</Text>
+          </View>
+        ))}
       </View>
-    );
-  }
+    </View>
+  );
 
   return (
-    <View style={{ flex: 1, flexDirection: "row", backgroundColor: color.bg.page }}>
+    <>
       {head}
-      <View style={{ width: "51%", backgroundColor: color.bg.brand, paddingVertical: space[12], paddingHorizontal: 56, justifyContent: "space-between", overflow: "hidden" }}>
-        {/* Motivo decorativo de arcos (oculto a lectores de pantalla) */}
-        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-          style={{ position: "absolute", right: -120, bottom: -120, width: 420, height: 420 }}>
-          {[420, 320, 220].map((d) => (
-            <View key={d} style={{ position: "absolute", right: (420 - d) / 2, bottom: (420 - d) / 2, width: d, height: d, borderRadius: d / 2, borderWidth: 1, borderColor: color.text.onBrandMuted, opacity: 0.16 }} />
-          ))}
-        </View>
-        <Wordmark inverse />
-        <View style={{ gap: space[5], maxWidth: 480 }}>
-          <Text style={[type.h1, { fontSize: 34, lineHeight: 42, color: color.text.onBrand }]}>La administración de tu condominio, clara y al día.</Text>
-          <Text style={[type.body, { color: color.text.onBrandMuted }]}>
-            Cuotas, estados de cuenta, reservas e incidencias en un solo lugar, para administradores y condóminos.
-          </Text>
-          <View style={{ gap: space[3] }}>
-            {BENEFITS.map((b) => (
-              <View key={b} style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-                <Ionicons name="checkmark-circle" size={20} color={color.text.onBrandMuted} />
-                <Text style={[type.body, { color: color.text.onBrand }]}>{b}</Text>
-              </View>
-            ))}
-          </View>
-        </View>
-        <Text style={[type.caption, { color: color.text.onBrandMuted }]}>© 2026 condomina · Hecho en México</Text>
-      </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: space[8] }} keyboardShouldPersistTaps="handled">
-        {form}
-      </ScrollView>
-    </View>
+      <AuthLayout panel={panel} mobileFooter={false}>{form}</AuthLayout>
+    </>
   );
 }

@@ -45,7 +45,8 @@ function api(over: ApiMap = {}, role: d.Role = "ADMINISTRADOR") {
     "GET /board/boards": { body: { content: boardList } },
     [`GET /board/boards/${T}/units`]: { body: { content: [{ id: "un1", identifier: "Torre A-302", residentUserId: "c1" }, { id: "un2", identifier: "Torre B-101" }] } },
     [`GET /board/boards/${A}/units`]: { body: { content: [] } },
-    "POST /user/users": record(200, {}),
+    "POST /user/users": record(200, { id: "u-new", invite: { sent: true } }),
+    "POST /user/users/*/invite": record(202, { sent: true }),
     "PUT /user/users/*": record(200, {}),
     "PATCH /user/users/*/orgs/*/role": record(200, {}),
     "PATCH /user/users/*/orgs/*/status": record(200, {}),
@@ -163,7 +164,7 @@ test("UI-USUARIOS (1-5, 12, 13): Personal y Condóminos con roles en español, s
   expect(count(res.log, (p) => p.endsWith("/units"))).toBe(2);
 });
 
-test("UI-USUARIOS (6): invitar — solo Supervisor y Operativo, correo repetido y 1 POST", async ({ page }, info) => {
+test("UI-USUARIOS (6) / S12-03: invitar por correo — sin contraseña temporal, solo Supervisor y Operativo, correo repetido y 1 POST", async ({ page }, info) => {
   const a = api();
   await open(page, a.map);
   await page.getByTestId("users-invite").click();
@@ -175,16 +176,71 @@ test("UI-USUARIOS (6): invitar — solo Supervisor y Operativo, correo repetido 
   await expect(page.getByTestId("users-invite-dialog")).toContainText("Esta persona ya tiene acceso.");
   await expect(page.getByTestId("users-invite-submit")).toBeDisabled();
   await page.getByTestId("users-invite-email").fill("Luis.Perez@Example.test");
-  await page.getByTestId("users-invite-password").fill("cielo azul de enero");
+  // S12-03 (Diseño §2.2): sin campo de contraseña; explica el correo de 72 h
+  await expect(page.getByTestId("users-invite-password")).toHaveCount(0);
+  await expect(page.getByTestId("users-invite-dialog")).toContainText("Le enviaremos un correo a esta persona para que defina su contraseña");
+  await expect(page.getByTestId("users-invite-submit")).toContainText("Enviar invitación");
   await settled(page);
   await noInternals(page);
   await assertDodVisual(page);
   await capture(page, "usuarios-invitar", info.project.name);
   await page.getByTestId("users-invite-submit").click();
-  await expect(page.getByTestId("toast")).toContainText("Luis Pérez ya tiene acceso");
+  await expect(page.getByTestId("toast")).toContainText("Invitación enviada a luis.perez@example.test");
   const posts = a.calls.filter((c) => c.method === "POST");
   expect(posts).toHaveLength(1);
-  expect(posts[0].body).toMatchObject({ fullName: "Luis Pérez", email: "luis.perez@example.test", role: "OPERATIVO", orgId: d.ORG, provisionAccount: true, status: "ACTIVE" });
+  expect(posts[0].body).toMatchObject({ fullName: "Luis Pérez", email: "luis.perez@example.test", role: "OPERATIVO", orgId: d.ORG, provisionAccount: true, status: "ACTIVE", sendInvite: true });
+  expect(posts[0].body).not.toHaveProperty("tempPassword");
+});
+
+test("S12-03: la cuenta se crea pero el correo falla → aviso y «Reintentar envío» no repite el alta", async ({ page }, info) => {
+  const a = api();
+  a.map["POST /user/users"] = a.record(200, { id: "u-new", invite: { sent: false } });
+  await open(page, a.map);
+  await page.getByTestId("users-invite").click();
+  await page.getByTestId("users-invite-name").fill("Luis Pérez");
+  await page.getByTestId("users-invite-email").fill("luis@example.test");
+  await page.getByTestId("users-invite-submit").click();
+  await expect(page.getByTestId("users-invite-mail-failed")).toContainText("La cuenta se creó, pero no pudimos enviar el correo.");
+  await assertDodVisual(page);
+  await capture(page, "usuarios-invitar-correo-fallo", info.project.name);
+  await page.getByTestId("users-invite-retry").click();
+  await expect(page.getByTestId("toast")).toContainText("Invitación enviada a luis@example.test");
+  expect(a.calls.filter((c) => c.method === "POST" && c.path === "/user/users")).toHaveLength(1);
+  expect(a.calls.filter((c) => c.path === "/user/users/u-new/invite")).toHaveLength(1);
+});
+
+test("S12-03: estado «Invitación pendiente»/«vencida», filtro y «Reenviar invitación» (409 → ya activó)", async ({ page }, info) => {
+  const invited = { ...person("u5", "Lucía Vega", "OPERATIVO"), accessState: "INVITED", invitedAt: "2026-12-16T18:00:00Z", inviteExpiresAt: "2026-12-19T18:00:00Z" };
+  const expired = { ...person("u6", "Tomás Díaz", "SUPERVISOR"), accessState: "INVITE_EXPIRED", invitedAt: "2026-12-10T18:00:00Z", inviteExpiresAt: "2026-12-13T18:00:00Z" };
+  const a = api({ "GET /user/users": { body: [...peopleFor("ADMINISTRADOR").map((p) => ({ ...p, accessState: "ACTIVE" })), invited, expired] } });
+  let resendStatus = 202;
+  a.map["POST /user/users/*/invite"] = (route: Route) => { a.calls.push({ method: "POST", path: new URL(route.request().url()).pathname.replace(/^.*\/condos\/api/, ""), body: route.request().postDataJSON() }); return route.fulfill({ status: resendStatus, json: { sent: true } }); };
+  await open(page, a.map);
+  await expect(row(page, "u5")).toContainText("Invitación pendiente");
+  await expect(row(page, "u6")).toContainText("Invitación vencida");
+  if (!mobile(page)) {
+    await expect(row(page, "u5")).toContainText("Enviada el 16 dic 2026");
+    await expect(row(page, "u6")).toContainText("Venció el 13 dic 2026");
+  }
+  await page.getByTestId("users-status-filter").selectOption("invited");
+  await expect(row(page, "u5")).toBeVisible();
+  await expect(row(page, "u6")).toBeVisible();
+  await expect(row(page, "u3")).toHaveCount(0);
+  await assertDodVisual(page);
+  await capture(page, "usuarios-invitacion-pendiente", info.project.name);
+  await openUserMenu(page, "u5");
+  await expect(page.getByTestId("user-resend-u5")).toBeVisible();
+  await page.getByTestId("user-resend-u5").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Invitación reenviada a lucía@example.test");
+  resendStatus = 409;
+  await openUserMenu(page, "u6");
+  await page.getByTestId("user-resend-u6").click();
+  await expect(page.getByTestId("toast").last()).toContainText("Tomás Díaz ya activó su cuenta.");
+  // a quien ya activó no se le ofrece
+  await page.getByTestId("users-status-filter").selectOption("active");
+  await openUserMenu(page, "u3");
+  await expect(page.getByTestId("user-resend-u3")).toHaveCount(0);
+  await noInternals(page);
 });
 
 test("UI-USUARIOS (7): el SUPERVISOR solo invita Operativos y no actúa sobre administradores ni supervisores", async ({ page }) => {

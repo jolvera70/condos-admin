@@ -114,14 +114,17 @@ export function KpiCard({ label, value, caption, tone = "neutral", icon, onPress
 }
 
 /* ---------------- Badge / ChargeStatusBadge / ReconciliationBadge ---------------- */
-export function Badge({ label, tone = "neutral", icon, size = "md", testID }: {
+export function Badge({ label, tone = "neutral", icon, size = "md", testID, nowrap }: {
   label: string; tone?: FeedbackTone; icon?: string; size?: "sm" | "md"; testID?: string;
+  /** S12-06 (S12-REV-07): el texto no parte en dos líneas (la celda debe darle el ancho). */
+  nowrap?: boolean;
 }) {
   const t = color.feedback[tone];
+  const noWrapText: any = nowrap ? (Platform.OS === "web" ? { whiteSpace: "nowrap" } : {}) : null;
   return (
-    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", backgroundColor: t.bg, borderWidth: 1, borderColor: t.border, borderRadius: radius.pill, paddingHorizontal: size === "md" ? 10 : 8, paddingVertical: size === "md" ? 3 : 1 }}>
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", flexShrink: nowrap ? 0 : undefined, backgroundColor: t.bg, borderWidth: 1, borderColor: t.border, borderRadius: radius.pill, paddingHorizontal: size === "md" ? 10 : 8, paddingVertical: size === "md" ? 3 : 1 }}>
       {icon && <Ionicons name={icon as any} size={size === "md" ? 14 : 12} color={t.fg} accessibilityElementsHidden importantForAccessibility="no" />}
-      <Text style={[type.caption, { color: t.fg }]}>{label}</Text>
+      <Text style={[type.caption, { color: t.fg }, noWrapText]} numberOfLines={nowrap ? 1 : undefined}>{label}</Text>
     </View>
   );
 }

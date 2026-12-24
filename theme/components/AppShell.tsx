@@ -127,6 +127,15 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
       <IconButton testID="logout-button" icon="log-out-outline" accessibilityLabel="Cerrar sesión" onPress={askLogout} bordered={false} />
     </View>
   );
+  // S12-04 (Diseño §3.2): enlace al aviso de privacidad bajo el pie de usuario (escritorio y drawer).
+  const privacyLink = (
+    <Pressable testID="nav-privacy" onPress={() => go("/aviso-de-privacidad")} accessibilityRole="link" accessibilityLabel="Aviso de privacidad"
+      style={(s: any) => [{ minHeight: layout.minTouch, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.sm, alignSelf: "flex-start" }, webFocus(!!s.focused)]}>
+      {({ hovered, focused }: any) => (
+        <Text style={[type.caption, { color: color.text.link, textDecorationLine: hovered || focused ? "underline" : "none" }]}>Aviso de privacidad</Text>
+      )}
+    </Pressable>
+  );
 
   const sidebarBody = (
     <>
@@ -136,6 +145,7 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: space[4] }}>{nav}</ScrollView>
       </View>
       {footer}
+      {privacyLink}
     </>
   );
 
@@ -215,6 +225,7 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
           }
           items={[
             ...(onPressProfile ? [{ label: "Perfil", icon: "person-outline" as const, onPress: () => { setMenuOpen(false); onPressProfile(); } }] : []),
+            { label: "Aviso de privacidad", icon: "document-text-outline", testID: "account-menu-privacy", onPress: () => { setMenuOpen(false); onNavigate("/aviso-de-privacidad"); } },
             { label: "Cerrar sesión", icon: "log-out-outline", tone: "danger", testID: "logout-button", onPress: askLogout },
           ]}
         />

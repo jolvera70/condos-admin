@@ -5,6 +5,7 @@ import { useApp } from "./store";
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type ApiError = Error & { status?: number };
+export const PRIVACY_NOT_ACCEPTED = "PRIVACY_NOT_ACCEPTED";
 
 /**
  * Prioridad para resolver BASE:
@@ -81,6 +82,8 @@ export async function api(
   if (res.status === 401) onAuthError?.();
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
+    // S12-06 (S12-REV-02): el servidor exige el aviso de privacidad vigente → la app muestra la PrivacyGate.
+    if (res.status === 403 && token && txt.includes(PRIVACY_NOT_ACCEPTED)) useApp.getState().setPrivacyRequired(true);
     const err: ApiError = new Error(txt || res.statusText || `HTTP ${res.status}`);
     (err as any).status = res.status;
     throw err;
@@ -89,6 +92,8 @@ export async function api(
   if (res.status === 204) return null;
 
   const ct = res.headers.get("content-type") || "";
+  // S12-02: 202 sin cuerpo (p. ej. POST /auth/password/forgot) = aceptado, nada que leer.
+  if (res.status === 202 && !ct.includes("application/json")) return null;
   if (!ct.includes("application/json")) {
     const txt = await res.text().catch(() => "");
     throw new Error(
@@ -109,14 +114,14 @@ export async function apiAuth(path: string, method: Method, body?: unknown) {
   }
 }
 
-/** login helper: guarda token en store */
+/**
+ * login helper. S12-06 (S12-REV-01): ya NO guarda el token en el store: quien llama lo guarda solo después de obtener
+ * /auth/me (así nunca hay sesión sin `me`, que dejaría la app sin pasar por la PrivacyGate).
+ */
 export async function login(email: string, password: string, orgId?: string) {
-  const { setToken } = useApp.getState();
-  const data = await api("/auth/login", "POST", {
+  return api("/auth/login", "POST", {
     email,
     password,
     ...(orgId ? { orgId } : {}),
   });
-  if ((data as any)?.token) setToken((data as any).token as string);
-  return data;
 }
