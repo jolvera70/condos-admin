@@ -63,6 +63,44 @@ export function OrgSwitcher({ onChosen }: { onChosen?: () => void } = {}) {
   const label = active.orgName || "Elegir empresa";
   const pos = open && open !== "sheet" ? { top: open.top, left: open.left, width: WIDTH } : { top: 120, left: space[2], width: WIDTH };
 
+  // SA-REV-07: el mismo contenido en el cajón (móvil) y en el menú anclado (escritorio).
+  const list = (
+    <>
+      <Text style={[type.label, { color: color.text.muted, paddingHorizontal: space[4], paddingVertical: space[2] }]}>Cambiar de empresa</Text>
+      {options.length > 8 ? (
+        <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}>
+          <TextField label="Buscar empresa" testID="org-switcher-search" value={query} onChangeText={setQuery} autoCapitalize="none" />
+        </View>
+      ) : null}
+      <ScrollView style={{ flexShrink: 1 }}>
+        {tenants.error && !tenants.data ? (
+          <ErrorState compact message="No pudimos cargar las empresas." onRetry={() => loadTenants(true)} />
+        ) : !tenants.data ? (
+          <View style={{ paddingHorizontal: space[4] }}><LoadingState variant="list" rows={3} /></View>
+        ) : visible.length === 0 ? (
+          <Text style={[type.body, { color: color.text.muted, paddingHorizontal: space[4], paddingVertical: space[3] }]}>
+            {query ? "Ninguna empresa coincide." : "Aún no hay empresas."}
+          </Text>
+        ) : visible.map((o) => (
+          <Pressable key={o.id} testID={`org-switcher-item-${o.id}`} onPress={() => choose(o)} accessibilityRole={"menuitem" as any}
+            accessibilityState={{ selected: o.id === active.orgId }}
+            style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4],
+              backgroundColor: s.hovered ? color.bg.sunken : "transparent" }, webFocus(!!s.focused)]}>
+            <Ionicons name={o.id === active.orgId ? "checkmark" : "briefcase-outline"} size={18} color={color.text.secondary} />
+            <Text numberOfLines={1} style={[type.label, { color: color.text.primary, flex: 1 }]}>{o.name}</Text>
+            {o.suspended ? <Badge size="sm" tone="warning" label="Suspendida" /> : null}
+          </Pressable>
+        ))}
+      </ScrollView>
+      <Pressable testID="org-switcher-all" onPress={() => { close(); onChosen?.(); router.push("/admin/tenants" as any); }} accessibilityRole={"menuitem" as any}
+        style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4],
+          borderTopWidth: 1, borderTopColor: color.border.subtle, marginTop: space[1] }, webFocus(!!s.focused)]}>
+        <Ionicons name="list-outline" size={18} color={color.text.link} />
+        <Text style={[type.label, { color: color.text.link }]}>Ver todas las empresas</Text>
+      </Pressable>
+    </>
+  );
+
   return (
     <View ref={anchor} collapsable={false} style={{ gap: space[1], paddingHorizontal: space[1] }}>
       <Text style={[type.caption, { color: color.text.muted, paddingHorizontal: space[1] }]}>Empresa</Text>
@@ -72,38 +110,7 @@ export function OrgSwitcher({ onChosen }: { onChosen?: () => void } = {}) {
         // Móvil: el selector vive en el cajón (que ya es un Modal); se despliega en línea, sin otro Modal encima.
         <View testID="org-switcher-sheet" accessibilityRole={"menu" as any} aria-label="Empresas"
           style={{ maxHeight: height * 0.5, borderRadius: radius.lg, borderWidth: 1, borderColor: color.border.subtle, paddingVertical: space[2], backgroundColor: color.bg.surface }}>
-            <Text style={[type.label, { color: color.text.muted, paddingHorizontal: space[4], paddingVertical: space[2] }]}>Cambiar de empresa</Text>
-            {options.length > 8 ? (
-              <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}>
-                <TextField label="Buscar empresa" testID="org-switcher-search" value={query} onChangeText={setQuery} autoCapitalize="none" />
-              </View>
-            ) : null}
-            <ScrollView style={{ flexShrink: 1 }}>
-              {tenants.error && !tenants.data ? (
-                <ErrorState compact message="No pudimos cargar las empresas." onRetry={() => loadTenants(true)} />
-              ) : !tenants.data ? (
-                <View style={{ paddingHorizontal: space[4] }}><LoadingState variant="list" rows={3} /></View>
-              ) : visible.length === 0 ? (
-                <Text style={[type.body, { color: color.text.muted, paddingHorizontal: space[4], paddingVertical: space[3] }]}>
-                  {query ? "Ninguna empresa coincide." : "Aún no hay empresas."}
-                </Text>
-              ) : visible.map((o) => (
-                <Pressable key={o.id} testID={`org-switcher-item-${o.id}`} onPress={() => choose(o)} accessibilityRole={"menuitem" as any}
-                  accessibilityState={{ selected: o.id === active.orgId }}
-                  style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4],
-                    backgroundColor: s.hovered ? color.bg.sunken : "transparent" }, webFocus(!!s.focused)]}>
-                  <Ionicons name={o.id === active.orgId ? "checkmark" : "briefcase-outline"} size={18} color={color.text.secondary} />
-                  <Text numberOfLines={1} style={[type.label, { color: color.text.primary, flex: 1 }]}>{o.name}</Text>
-                  {o.suspended ? <Badge size="sm" tone="warning" label="Suspendida" /> : null}
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Pressable testID="org-switcher-all" onPress={() => { close(); onChosen?.(); router.push("/admin/tenants" as any); }} accessibilityRole={"menuitem" as any}
-              style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4],
-                borderTopWidth: 1, borderTopColor: color.border.subtle, marginTop: space[1] }, webFocus(!!s.focused)]}>
-              <Ionicons name="list-outline" size={18} color={color.text.link} />
-              <Text style={[type.label, { color: color.text.link }]}>Ver todas las empresas</Text>
-            </Pressable>
+            {list}
         </View>
       ) : null) : (
       <Modal visible={!!open} transparent animationType="none" onRequestClose={close}>
@@ -113,38 +120,7 @@ export function OrgSwitcher({ onChosen }: { onChosen?: () => void } = {}) {
           <View testID="org-switcher-sheet" accessibilityRole={"menu" as any} aria-label="Empresas"
             style={[{ position: "absolute", ...pos, maxHeight: 420, backgroundColor: color.bg.surface, borderRadius: radius.lg,
               borderWidth: 1, borderColor: color.border.subtle, paddingVertical: space[2] }, floating]}>
-            <Text style={[type.label, { color: color.text.muted, paddingHorizontal: space[4], paddingVertical: space[2] }]}>Cambiar de empresa</Text>
-            {options.length > 8 ? (
-              <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}>
-                <TextField label="Buscar empresa" testID="org-switcher-search" value={query} onChangeText={setQuery} autoCapitalize="none" />
-              </View>
-            ) : null}
-            <ScrollView style={{ flexShrink: 1 }}>
-              {tenants.error && !tenants.data ? (
-                <ErrorState compact message="No pudimos cargar las empresas." onRetry={() => loadTenants(true)} />
-              ) : !tenants.data ? (
-                <View style={{ paddingHorizontal: space[4] }}><LoadingState variant="list" rows={3} /></View>
-              ) : visible.length === 0 ? (
-                <Text style={[type.body, { color: color.text.muted, paddingHorizontal: space[4], paddingVertical: space[3] }]}>
-                  {query ? "Ninguna empresa coincide." : "Aún no hay empresas."}
-                </Text>
-              ) : visible.map((o) => (
-                <Pressable key={o.id} testID={`org-switcher-item-${o.id}`} onPress={() => choose(o)} accessibilityRole={"menuitem" as any}
-                  accessibilityState={{ selected: o.id === active.orgId }}
-                  style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4],
-                    backgroundColor: s.hovered ? color.bg.sunken : "transparent" }, webFocus(!!s.focused)]}>
-                  <Ionicons name={o.id === active.orgId ? "checkmark" : "briefcase-outline"} size={18} color={color.text.secondary} />
-                  <Text numberOfLines={1} style={[type.label, { color: color.text.primary, flex: 1 }]}>{o.name}</Text>
-                  {o.suspended ? <Badge size="sm" tone="warning" label="Suspendida" /> : null}
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Pressable testID="org-switcher-all" onPress={() => { close(); onChosen?.(); router.push("/admin/tenants" as any); }} accessibilityRole={"menuitem" as any}
-              style={(s: any) => [{ minHeight: layout.minTouch, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4],
-                borderTopWidth: 1, borderTopColor: color.border.subtle, marginTop: space[1] }, webFocus(!!s.focused)]}>
-              <Ionicons name="list-outline" size={18} color={color.text.link} />
-              <Text style={[type.label, { color: color.text.link }]}>Ver todas las empresas</Text>
-            </Pressable>
+            {list}
           </View>
         </View>
       </Modal>
