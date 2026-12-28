@@ -168,6 +168,13 @@ export const incidentStatus: StatusMap = {
   ARCHIVED: { label: "Archivada", tone: "neutral", icon: "archive-outline" },
 };
 
+/** UI-SUPERADMIN (§3.3): estado de una empresa (tenant-api TenantStatus). */
+export const tenantStatus: StatusMap = {
+  ACTIVE: { label: "Activa", tone: "success", icon: "checkmark-circle-outline" },
+  SUSPENDED: { label: "Suspendida", tone: "warning", icon: "pause-circle-outline" },
+  ARCHIVED: { label: "Archivada", tone: "neutral", icon: "archive-outline" },
+};
+
 /** Etiquetas de método de pago en español (hoy se muestra "TRANSFER"). */
 export const paymentMethodLabels: Record<string, string> = {
   TRANSFER: "Transferencia",
