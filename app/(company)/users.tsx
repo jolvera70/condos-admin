@@ -69,7 +69,7 @@ type UnitsState = Record<string, any[] | "error" | undefined>;
 export default function CompanyUsers() {
   const router = useRouter();
   const toast = useToast();
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; status?: string }>();
   const { me } = useApp();
   const { width } = useWindowDimensions();
   const isMobile = width < layout.breakpointMobile;
@@ -131,7 +131,9 @@ export default function CompanyUsers() {
   useEffect(() => { const t = setTimeout(() => setTerm(query), 200); return () => clearTimeout(t); }, [query]);
   const [roleFilter, setRoleFilter] = useState("");
   const [boardFilter, setBoardFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  // SA-REV-06: «Necesita atención» del superadmin llega con ?status=invited (Invitación pendiente).
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    STATUS_OPTIONS.some((o) => o.value === params.status) ? (params.status as StatusFilter) : "active");
   const clearFilters = () => { setQuery(""); setTerm(""); setRoleFilter(""); setBoardFilter(""); setStatusFilter("active"); };
   const visible = useMemo(() => filterPeople(people, { tab, search: term, role: roleFilter, board: boardFilter, status: statusFilter }),
     [people, tab, term, roleFilter, boardFilter, statusFilter]);
@@ -388,7 +390,8 @@ export default function CompanyUsers() {
     );
   };
 
-  const subtitle = tab === "staff" ? "Quién trabaja contigo y qué puede hacer en condomina."
+  const subtitle = tab === "staff"
+    ? (active.isSuperadmin ? `Quién trabaja en ${active.orgName ?? "esta empresa"} y qué puede hacer en condomina.` : "Quién trabaja contigo y qué puede hacer en condomina.")
     : isSupervisor ? "Residentes de los condominios que supervisas." : "Residentes con acceso al portal, por condominio.";
   const inviteAction = tab === "staff" && staffOptions.length > 0 && usersSrc.data
     ? <Button testID="users-invite" label="Invitar persona" icon="add" onPress={() => setInviting(true)} /> : null;

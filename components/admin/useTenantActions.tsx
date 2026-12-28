@@ -33,9 +33,9 @@ export function useTenantActions({ rows, onUsersChanged }: { rows: TenantVm[]; o
   const [confirm, setConfirm] = useState<{ tenant: TenantVm; kind: "suspend" | "archive" } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const enter = (t: { id: string; name: string }, pathname = "/(company)") => {
+  const enter = (t: { id: string; name: string }, pathname = "/(company)", extra: Record<string, string> = {}) => {
     setActiveOrg(t.id, t.name);
-    router.push({ pathname, params: { orgId: t.id } } as any);
+    router.push({ pathname, params: { ...extra, orgId: t.id } } as any);
   };
 
   const setStatus = async (t: TenantVm, status: "ACTIVE" | "SUSPENDED" | "ARCHIVED", ok: string, fail: string) => {
@@ -57,8 +57,8 @@ export function useTenantActions({ rows, onUsersChanged }: { rows: TenantVm[]; o
     setBusy(true);
     const { tenant, kind } = confirm;
     const done = kind === "suspend"
-      ? await setStatus(tenant, "SUSPENDED", "Empresa suspendida", "No pudimos suspender la empresa.")
-      : await setStatus(tenant, "ARCHIVED", "Empresa archivada", "No pudimos archivar la empresa.");
+      ? await setStatus(tenant, "SUSPENDED", "Empresa marcada como suspendida", "No pudimos marcar la empresa como suspendida.")
+      : await setStatus(tenant, "ARCHIVED", "Empresa marcada como archivada", "No pudimos marcar la empresa como archivada.");
     setBusy(false);
     if (done) setConfirm(null);
   };
@@ -74,10 +74,11 @@ export function useTenantActions({ rows, onUsersChanged }: { rows: TenantVm[]; o
         { label: "Invitar administrador", icon: "person-add-outline", testID: `tenant-invite-admin-${t.id}`, onPress: close(() => setInviting(t)) },
         { label: "Editar datos", icon: "create-outline", testID: `tenant-edit-${t.id}`, onPress: close(() => setForm({ tenant: t })) },
       );
-      if (t.status === "ACTIVE") items.push({ label: "Suspender", icon: "pause-circle-outline", testID: `tenant-suspend-${t.id}`, onPress: close(() => setConfirm({ tenant: t, kind: "suspend" })) });
+      // SA-REV-04 (decisión de Jorge, SA-D4): hasta SA-BE-1 la acción solo marca; vuelve a "Suspender" cuando bloquee.
+      if (t.status === "ACTIVE") items.push({ label: "Marcar como suspendida (no bloquea el acceso)", icon: "pause-circle-outline", testID: `tenant-suspend-${t.id}`, onPress: close(() => setConfirm({ tenant: t, kind: "suspend" })) });
       else items.push({ label: "Reactivar", icon: "play-circle-outline", testID: `tenant-reactivate-${t.id}`,
         onPress: close(() => { setStatus(t, "ACTIVE", "Empresa reactivada", "No pudimos reactivar la empresa."); }) });
-      items.push({ label: "Archivar", icon: "archive-outline", tone: "danger", testID: `tenant-archive-${t.id}`, onPress: close(() => setConfirm({ tenant: t, kind: "archive" })) });
+      items.push({ label: "Marcar como archivada (no bloquea el acceso)", icon: "archive-outline", tone: "danger", testID: `tenant-archive-${t.id}`, onPress: close(() => setConfirm({ tenant: t, kind: "archive" })) });
     } else {
       items.push({ label: "Activar", icon: "refresh-outline", testID: `tenant-activate-${t.id}`,
         onPress: close(() => { setStatus(t, "ACTIVE", "Empresa activada", "No pudimos activar la empresa."); }) });
@@ -86,10 +87,10 @@ export function useTenantActions({ rows, onUsersChanged }: { rows: TenantVm[]; o
   };
 
   const copy = confirm?.kind === "suspend" ? {
-    testID: "tenant-suspend-dialog", title: `¿Suspender ${confirm.tenant.name}?`, cta: "Suspender",
+    testID: "tenant-suspend-dialog", title: `¿Marcar ${confirm.tenant.name} como suspendida?`, cta: "Marcar como suspendida",
     body: "La empresa quedará marcada como suspendida en condomina.",
   } : {
-    testID: "tenant-archive-dialog", title: confirm ? `¿Archivar ${confirm.tenant.name}?` : "", cta: "Archivar",
+    testID: "tenant-archive-dialog", title: confirm ? `¿Marcar ${confirm.tenant.name} como archivada?` : "", cta: "Marcar como archivada",
     body: "Dejará de aparecer en Empresas activas y en el selector de empresa. Sus condominios, cobranza y personas no se borran, y puedes activarla de nuevo desde Archivadas.",
   };
 

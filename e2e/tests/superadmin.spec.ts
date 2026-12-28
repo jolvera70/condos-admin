@@ -47,11 +47,11 @@ const saMe = { id: "u-superadmin", email: "soporte@example.test", name: "Soporte
 
 type Req = { method: string; path: string; query: URLSearchParams; body: any };
 
-async function openSa(page: Page, url: string, over: ApiMap = {}, opts: { orgId?: string } = {}) {
+async function openSa(page: Page, url: string, over: ApiMap = {}, opts: { orgId?: string; owner?: string } = {}) {
   await fixClock(page, NOW);
   await login(page, "SUPERADMIN");
   if (opts.orgId) {
-    await page.addInitScript((v) => window.localStorage.setItem("condomina.superadmin.orgId", v), JSON.stringify({ orgId: opts.orgId, orgName: "" }));
+    await page.addInitScript((v) => window.localStorage.setItem("condomina.superadmin.orgId", v), JSON.stringify({ orgId: opts.orgId, orgName: "", owner: opts.owner ?? "u-superadmin" }));
   }
   const reqs: Req[] = [];
   page.on("request", (r) => {
@@ -170,7 +170,21 @@ test("2 · Inicio: peticiones exactas, KPIs y «Necesita atención» (sin contar
     expect(Math.abs(ys[0] - ys[1])).toBeLessThanOrEqual(1);
     expect(Math.abs(ys[2] - ys[3])).toBeLessThanOrEqual(1);
     expect(ys[2] - ys[0]).toBeGreaterThan(40);
+    // SA-REV-03: el título de «Necesita atención» se lee completo; la acción es un icono con etiqueta accesible
+    await expect(page.getByRole("button", { name: "Invitar administrador de Grupo Lerma" })).toBeVisible();
+    const title = page.getByTestId(`sa-attention-no-admin-${LERMA}`).getByText("Grupo Lerma no tiene administrador");
+    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
   }
+});
+
+test("SA-REV-06 · «invitaciones pendientes» abre Usuarios con ese filtro", async ({ page }) => {
+  await openSa(page, "/admin");
+  await page.getByTestId(`sa-attention-pending-${SOL}`).click();
+  await expect(page).toHaveURL(new RegExp(`/users\\?.*orgId=${SOL}`));
+  await expect(page.getByTestId("users-status-filter")).toContainText("Invitación pendiente");
+  await expect(page.getByTestId("users")).toContainText("Quién trabaja en Administra Sol");
+  await expect(page.getByTestId("users-table")).toContainText("Ana López");
+  await expect(page.getByTestId("users-table")).not.toContainText("Mario Soto");
 });
 
 test("2 · Inicio D-6: error de empresas, fallo parcial con «—» y vacío", async ({ page }) => {
@@ -273,8 +287,13 @@ test("5 · crear empresa: duplicado bloqueado, slug derivado y primer administra
 test("6 · suspender y archivar con confirmación honesta (SA-D4), nunca DELETE", async ({ page }, info) => {
   const a = await openSa(page, "/admin/tenants");
   await tenantMenu(page, SOL);
+  // SA-REV-04 (SA-D4): hasta SA-BE-1 la acción dice lo que hace de verdad
+  await expect(page.getByTestId(`tenant-suspend-${SOL}`)).toContainText("Marcar como suspendida (no bloquea el acceso)");
+  await expect(page.getByTestId(`tenant-archive-${SOL}`)).toContainText("Marcar como archivada (no bloquea el acceso)");
+  await expect(page.getByTestId("tenant-menu-sheet").getByText(/^Suspender$|^Archivar$/)).toHaveCount(0);
   await page.getByTestId(`tenant-suspend-${SOL}`).click();
-  await expect(page.getByTestId("tenant-suspend-dialog")).toContainText("¿Suspender Administra Sol?");
+  await expect(page.getByTestId("tenant-suspend-dialog")).toContainText("¿Marcar Administra Sol como suspendida?");
+  await expect(page.getByTestId("tenant-suspend-confirm")).toContainText("Marcar como suspendida");
   await expect(page.getByTestId("tenant-suspend-dialog")).toContainText("Por ahora esto no bloquea el acceso de su personal ni de sus condóminos.");
   await assertDodVisual(page);
   await capture(page, "empresa-suspender", info.project.name);
@@ -284,19 +303,19 @@ test("6 · suspender y archivar con confirmación honesta (SA-D4), nunca DELETE"
   await tenantMenu(page, SOL);
   await page.getByTestId(`tenant-suspend-${SOL}`).click();
   await page.getByTestId("tenant-suspend-confirm").click();
-  await expect(page.getByTestId("toast").first()).toContainText("Empresa suspendida");
+  await expect(page.getByTestId("toast").first()).toContainText("Empresa marcada como suspendida");
   const patches = () => a.reqs.filter((r) => r.method === "PATCH");
   expect(patches().map((r) => [r.path, r.query.get("status")])).toEqual([[`/tenant/${SOL}/status`, "SUSPENDED"]]);
 
   await tenantMenu(page, LERMA);
   await page.getByTestId(`tenant-archive-${LERMA}`).click();
-  await expect(page.getByTestId("tenant-archive-dialog")).toContainText("¿Archivar Grupo Lerma?");
+  await expect(page.getByTestId("tenant-archive-dialog")).toContainText("¿Marcar Grupo Lerma como archivada?");
   await expect(page.getByTestId("tenant-archive-dialog")).toContainText("Sus condominios, cobranza y personas no se borran");
   await expect(page.getByTestId("tenant-archive-dialog")).toContainText("Por ahora esto no bloquea el acceso");
   await noInternals(page);
   await assertDodVisual(page);
   await page.getByTestId("tenant-archive-confirm").click();
-  await expect(page.getByTestId("toast").last()).toContainText("Empresa archivada");
+  await expect(page.getByTestId("toast").last()).toContainText("Empresa marcada como archivada");
   expect(patches().map((r) => [r.path, r.query.get("status")])[1]).toEqual([`/tenant/${LERMA}/status`, "ARCHIVED"]);
   expect(a.reqs.filter((r) => r.method === "DELETE")).toHaveLength(0);
   expect(gets(a.reqs, "/tenant").length, "tras cada cambio se vuelve a pedir solo /tenant").toBe(3);
@@ -362,6 +381,77 @@ test("8 · sin empresa guardada: «Elige una empresa» y 0 peticiones de la empr
 test("8 · empresa de la URL que no existe: «No encontramos esa empresa» y se olvida", async ({ page }) => {
   await openSa(page, `/boards?orgId=${VIEJA}`);
   await expect(page.getByTestId("sa-no-org")).toContainText("No encontramos esa empresa");
+});
+
+/** Texto del selector de empresa (en móvil vive en el cajón: se abre y se cierra). */
+async function expectSwitcher(page: Page, text: string) {
+  if (mobile(page)) await page.getByTestId("topbar-menu").click();
+  await expect(page.getByTestId("org-switcher")).toContainText(text);
+  if (mobile(page)) await page.keyboard.press("Escape");
+}
+
+test("SA-REV-01 · cobranza, reportes y datos de pago por URL directa: selector y migas dicen la empresa de la URL", async ({ page }) => {
+  // Guardada: Grupo Lerma. La URL manda: Administra Sol.
+  const a = await openSa(page, `/board-billing?boardId=${T}&orgId=${SOL}&boardName=${encodeURIComponent("Torres del Sol")}`, {}, { orgId: LERMA });
+  const crumbs = () => page.getByRole("navigation", { name: "Migas de pan" }).first();
+  await expect(page.getByTestId("board-billing")).toBeVisible();
+  await expect(crumbs()).toContainText("Empresas");
+  await expect(crumbs()).toContainText("Administra Sol");
+  await expect(crumbs()).toContainText("Cobranza");
+  await expectSwitcher(page, "Administra Sol");
+  await page.waitForTimeout(500);
+  const billing = a.reqs.filter((r) => r.path.startsWith("/billing/") && r.query.has("orgId"));
+  expect(billing.length).toBeGreaterThan(0);
+  for (const r of billing) expect(r.query.get("orgId"), r.path).toBe(SOL);
+  expect(a.reqs.some((r) => r.query.get("orgId") === LERMA || r.query.get("orgId") === PLATFORM)).toBe(false);
+
+  for (const [path, title] of [["board-report", "Reporte de trabajo"], ["board-finance-report", "Reporte financiero"], ["board-payment-info", "Datos de pago"]]) {
+    await page.goto(`/${path}?boardId=${T}&orgId=${SOL}&boardName=${encodeURIComponent("Torres del Sol")}`);
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(crumbs(), path).toContainText("Empresas");
+    await expect(crumbs(), path).toContainText("Administra Sol");
+  }
+  await expectSwitcher(page, "Administra Sol");
+});
+
+test("SA-REV-01, 05 · sin empresa: cobranza y tareas piden elegir una y no piden nada", async ({ page }) => {
+  const a = await openSa(page, `/board-billing?boardId=${T}&boardName=Torres`);
+  await expect(page.getByTestId("sa-no-org")).toContainText("Elige una empresa");
+  await page.goto(`/board-tasks?boardId=${T}&boardName=Torres`);
+  await expect(page.getByTestId("sa-no-org")).toContainText("Elige una empresa");
+  await page.waitForTimeout(800);
+  expect(a.reqs.filter((r) => /^\/(board|billing|user)\//.test(r.path))).toEqual([]);
+});
+
+test("SA-REV-02 · cerrar sesión olvida la empresa y la lista; otra cuenta no hereda la empresa guardada", async ({ page }) => {
+  let who = saMe;
+  const a = await openSa(page, `/boards?orgId=${SOL}`, {
+    "/auth/me": (route: Route) => route.fulfill({ json: who }),
+    "POST /auth/login": { body: { token: d.testJwt("u-otro-superadmin"), orgId: PLATFORM, roles: ["SUPERADMIN"] } },
+  });
+  await expect(page.getByTestId("boards")).toContainText("Administra Sol");
+  expect(await page.evaluate(() => localStorage.getItem("condomina.superadmin.orgId"))).toContain(SOL);
+  if (mobile(page)) await page.getByTestId("account-menu-button").click();
+  await page.getByTestId("logout-button").click();
+  await page.getByTestId("logout-confirm").click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("condomina.superadmin.orgId"))).toBeNull();
+
+  // Otra cuenta en la misma pestaña (sin recargar): sin empresa activa y la lista de empresas se vuelve a pedir.
+  who = { ...saMe, id: "u-otro-superadmin", email: "otro@example.test", name: "Otro soporte" };
+  const tenantGetsBefore = gets(a.reqs, "/tenant").length;
+  await page.getByTestId("login-email").fill("otro@example.test");
+  await page.getByTestId("login-password").fill("x".repeat(12));
+  await page.getByTestId("login-submit").click();
+  await expect(page.getByTestId("sa-home")).toBeVisible();
+  await expect.poll(() => gets(a.reqs, "/tenant").length).toBeGreaterThan(tenantGetsBefore);
+  await expectSwitcher(page, "Elegir empresa");
+});
+
+test("SA-REV-02 · la empresa guardada por otra cuenta se descarta al entrar", async ({ page }) => {
+  await openSa(page, "/boards", {}, { orgId: SOL, owner: "u-otro-superadmin" });
+  await expect(page.getByTestId("sa-no-org")).toContainText("Elige una empresa");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("condomina.superadmin.orgId"))).toBeNull();
 });
 
 test("9 · redirecciones de las rutas viejas conservan los parámetros y fijan la empresa", async ({ page }) => {

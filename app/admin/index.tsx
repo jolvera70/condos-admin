@@ -39,7 +39,7 @@ export default function PlatformHome() {
       style={isMobile ? { flexBasis: "45%" } : undefined} />,
     <KpiCard key="p" testID="sa-kpi-people" label="Personas con acceso" icon="people-outline" loading={o.usersLoading}
       value={peopleKnown ? dash(k.people) : "—"}
-      caption={peopleKnown && k.pending !== null ? plural(k.pending, "con invitación pendiente", "con invitación pendiente") : "Personal y condóminos"}
+      caption={peopleKnown && k.pending !== null ? plural(k.pending, "con invitación pendiente", "con invitación pendiente") : "Administración, personal y condóminos"}
       style={isMobile ? { flexBasis: "45%" } : undefined} />,
     <KpiCard key="n" testID="sa-kpi-no-admin" label="Empresas sin administrador" icon="person-add-outline" loading={o.usersLoading}
       tone={k.noAdmin ? "warning" : "neutral"} value={peopleKnown ? dash(k.noAdmin) : "—"}
@@ -58,10 +58,14 @@ export default function PlatformHome() {
     const last = i === attention.length - 1;
     if (a.kind === "no-admin") {
       return (
+        // SA-REV-03: en móvil el botón con texto se comía el título; ahí va un IconButton con su etiqueta accesible.
         <ListRow key={`${a.kind}-${t.id}`} testID={`sa-attention-no-admin-${t.id}`} leadingIcon="person-add-outline" leadingTone="warning" last={last}
-          title={`${t.name} no tiene administrador`} subtitle="Invítalo para que dé de alta sus condominios."
-          trailing={<Button testID={`sa-attention-invite-${t.id}`} variant="secondary" label="Invitar administrador"
-            accessibilityLabel={`Invitar administrador de ${t.name}`} onPress={() => actions.openInvite(t)} />} />
+          title={`${t.name} no tiene administrador`} subtitle="Invítalo para que dé de alta sus condominios." titleLines={2}
+          trailing={isMobile
+            ? <IconButton testID={`sa-attention-invite-${t.id}`} icon="person-add-outline" accessibilityLabel={`Invitar administrador de ${t.name}`}
+                onPress={() => actions.openInvite(t)} />
+            : <Button testID={`sa-attention-invite-${t.id}`} variant="secondary" label="Invitar administrador"
+                accessibilityLabel={`Invitar administrador de ${t.name}`} onPress={() => actions.openInvite(t)} />} />
       );
     }
     if (a.kind === "pending") {
@@ -69,7 +73,7 @@ export default function PlatformHome() {
       return (
         <ListRow key={`${a.kind}-${t.id}`} testID={`sa-attention-pending-${t.id}`} leadingIcon="mail-outline" leadingTone="info" last={last}
           title={`${t.name} tiene ${plural(n, "invitación pendiente", "invitaciones pendientes")}`} subtitle="Ver en Usuarios"
-          onPress={() => actions.enter(t, "/(company)/users")} />
+          onPress={() => actions.enter(t, "/(company)/users", { status: "invited" })} />
       );
     }
     return (
