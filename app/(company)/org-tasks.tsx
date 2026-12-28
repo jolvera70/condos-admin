@@ -8,6 +8,7 @@ import { AssigneeText, DueBadge, TaskCard } from "@/components/tasks/TaskBits";
 import { useTaskPeople } from "@/components/tasks/usePeople";
 import { apiAuth } from "@/lib/api";
 import { useApp } from "@/lib/store";
+import { OrgGateScreen, useActiveOrg } from "@/components/admin/useActiveOrg";
 import { Ionicons } from "@expo/vector-icons";
 import {
   Badge, Button, Card, color, DataTable, EmptyState, ErrorState, KpiCard, layout, LoadingState, PageHeader, radius, Screen, Select,
@@ -39,7 +40,8 @@ const plural = (n: number) => `${n} ${n === 1 ? "tarea" : "tareas"}`;
 
 export default function OrgTasksScreen() {
   const { me } = useApp();
-  const orgId = String(me?.orgs?.[0]?.orgId ?? "");
+  const active = useActiveOrg();
+  const orgId = active.orgId;
   const router = useRouter();
   const { width } = useWindowDimensions();
   const mobile = width < layout.breakpointMobile;
@@ -184,9 +186,10 @@ export default function OrgTasksScreen() {
     </View>
   );
 
+  if (active.gate) return <OrgGateScreen testID="org-tasks" title="Tareas" active={active} />;
   return (
     <Screen testID="org-tasks" maxWidth={layout.contentMaxWidth}>
-      <PageHeader title="Tareas" subtitle="Todas las tareas de tus condominios" />
+      <PageHeader title="Tareas" breadcrumb={active.crumbs} subtitle="Todas las tareas de tus condominios" />
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4], marginBottom: space[6] }}>
         {[

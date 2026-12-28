@@ -28,6 +28,7 @@ import { periodRange } from "../../lib/reports";
 import { useApp } from "../../lib/store";
 import type { BillingSummary } from "../../lib/types/api";
 import { useSource } from "../../lib/useSource";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 
 type Tab = "active" | "archived";
 const MENU_WIDTH = 260;
@@ -60,7 +61,8 @@ export default function BoardsCompany() {
   const { width } = useWindowDimensions();
   const isMobile = width < layout.breakpointMobile;
 
-  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const active = useActiveOrg();
+  const orgId = active.orgId;
   const myRole = highestRoleInOrg(me, orgId);
   const canCrudBoards = myRole === "ADMINISTRADOR" || myRole === "SUPERADMIN";
   const isSupervisor = myRole === "SUPERVISOR";
@@ -349,10 +351,11 @@ export default function BoardsCompany() {
       : <Button testID="boards-create-toggle" label="Nuevo condominio" icon="add" onPress={() => setForm({ board: null })} />
   ) : null;
 
+  if (active.gate) return <OrgGateScreen testID="boards" title="Condominios" active={active} />;
   return (
     <Screen testID="boards">
       <Head><title>Condominios · condomina</title></Head>
-      <PageHeader title="Condominios" subtitle={boardsSrc.data ? subtitle : undefined} actions={createAction} />
+      <PageHeader title="Condominios" breadcrumb={active.crumbs} subtitle={boardsSrc.data ? subtitle : undefined} actions={createAction} />
       {content()}
 
       <Menu visible={!!menu} onClose={() => setMenu(null)} testID="board-menu-sheet"

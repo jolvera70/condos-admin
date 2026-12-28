@@ -18,6 +18,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import { BoardForbiddenContent } from "../../components/boards/useBoardScope";
+import { useActiveOrg } from "../../components/admin/useActiveOrg";
 
 export default function BoardTasksScreen() {
   const params = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string; taskId?: string }>();
@@ -25,7 +26,10 @@ export default function BoardTasksScreen() {
   const taskId = params.taskId ? String(params.taskId) : "";
   const { me } = useApp();
   // orgId: el de la sesión (el servidor valida la pertenencia del board con el JWT).
-  const orgId = String(me?.orgs?.[0]?.orgId ?? params.orgId ?? "");
+  // UI-SUPERADMIN: la empresa activa (para el superadmin, la de ?orgId= o la elegida).
+  const active = useActiveOrg();
+  const orgId = active.orgId;
+  const saCrumbs = active.crumbs ?? [];
   const router = useRouter();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -76,7 +80,7 @@ export default function BoardTasksScreen() {
   if (taskId) {
     return (
       <TaskDetail key={taskId} taskId={taskId} mode="admin" orgId={orgId} boardName={shownName} staff={onlyStaff(staff)} userName={userName}
-        breadcrumb={[{ label: "Condominios", onPress: goBoards }, { label: shownName, onPress: closeTask }, { label: "Tareas", onPress: closeTask }]}
+        breadcrumb={[...saCrumbs, { label: "Condominios", onPress: goBoards }, { label: shownName, onPress: closeTask }, { label: "Tareas", onPress: closeTask }]}
         onChanged={(t) => setTasks((xs) => xs.map((x) => (x.id === t.id ? { ...x, ...t } : x)))} />
     );
   }
@@ -94,7 +98,7 @@ export default function BoardTasksScreen() {
 
   return (
     <Screen testID="board-tasks" maxWidth={layout.contentMaxWidth}>
-      <PageHeader breadcrumb={[{ label: "Condominios", onPress: goBoards }, { label: shownName }]} title="Tareas"
+      <PageHeader breadcrumb={[...saCrumbs, { label: "Condominios", onPress: goBoards }, { label: shownName }]} title="Tareas"
         subtitle={`${shownName} · Registro del trabajo en el condominio`} actions={mobile ? undefined : newButton} />
       {mobile ? <View style={{ marginTop: -space[3], marginBottom: space[5] }}>{newButton}</View> : null}
 

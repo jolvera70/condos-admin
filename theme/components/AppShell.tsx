@@ -81,7 +81,8 @@ export type AppShellProps = {
   /** Tab bar inferior en móvil (condómino): hasta 3 rutas; "Más" abre el drawer. */
   bottomTabs?: NavItem[];
   /** Bloque bajo el logo (p. ej. selector de unidad del condómino). */
-  sidebarTop?: React.ReactNode;
+  /** UI-SUPERADMIN: también una función que recibe `closeDrawer` (p. ej. el selector de empresa cierra el cajón al elegir). */
+  sidebarTop?: React.ReactNode | ((api: { closeDrawer: () => void }) => React.ReactNode);
   /** Mientras se resuelve `me`: skeleton de 5 ítems. */
   loading?: boolean;
 };
@@ -141,7 +142,7 @@ export function AppShell({ navItems, isActive, roleLabel, displayName, logout, o
     <>
       <View style={{ flex: 1, minHeight: 0, gap: space[6] }}>
         <View style={{ paddingHorizontal: space[2] }}><Wordmark /></View>
-        {sidebarTop}
+        {typeof sidebarTop === "function" ? sidebarTop({ closeDrawer: () => setDrawerOpen(false) }) : sidebarTop}
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: space[4] }}>{nav}</ScrollView>
       </View>
       {footer}

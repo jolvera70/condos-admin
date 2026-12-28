@@ -28,6 +28,8 @@ export function highestRole(me?: Me): string | undefined {
  */
 export function landingRouteFor(me?: any): string {
   const role = highestRole(me);
+  // UI-SUPERADMIN (SA-D6): el superadmin aterriza en Inicio de la plataforma.
+  if (role === "SUPERADMIN") return "/admin";
   if (role === "ADMINISTRADOR" || role === "SUPERVISOR") return "/(company)";
   if (role === "CONDOMINO") return "/(condomino)";
   if (role === "OPERATIVO") return "/(operator)";
