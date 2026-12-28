@@ -16,6 +16,7 @@ import {
   color, formatDate, formatDateTime, layout, space, type, useToast, webFocus,
 } from "@/theme";
 import { BoardForbidden } from "../../components/boards/useBoardScope";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 
 const URL_RE = /(https?:\/\/|www\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|mx|net|org|io|app|co|info|biz|me|ly|link|site|online|xyz|shop|store|page|dev|gob|edu)\b)/i;
 const EXAMPLE_REFERENCE = "Torre A-302";
@@ -32,8 +33,12 @@ export default function BoardPaymentInfoScreen() {
   const { width } = useWindowDimensions();
   const isMobile = width < layout.breakpointMobile;
   const { me } = useApp();
-  const { boardId, orgId, boardName } = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string }>();
-  const role = highestRoleInOrg(me as any, String(orgId ?? ""));
+  const { boardId, orgId: orgIdParam, boardName } = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string }>();
+  // UI-SUPERADMIN (SA-REV-01): el superadmin usa la empresa activa (toma `?orgId=`) y sus migas; los demás roles, igual.
+  const active = useActiveOrg();
+  const gated = !!active.gate;
+  const orgId = active.isSuperadmin ? active.orgId : String(orgIdParam ?? "");
+  const role = highestRoleInOrg(me as any, orgId);
   const canEdit = role === "ADMINISTRADOR" || role === "SUPERADMIN";
 
   const [info, setInfo] = useState<PaymentInfo | null>(null);
@@ -50,7 +55,7 @@ export default function BoardPaymentInfoScreen() {
   const [previewOpen, setPreviewOpen] = useState(false);
 
   const load = useCallback(async () => {
-    if (!boardId) return;
+    if (!boardId || gated) return;
     setLoading(true);
     setLoadError(false);
     try {
@@ -66,7 +71,7 @@ export default function BoardPaymentInfoScreen() {
     } finally {
       setLoading(false);
     }
-  }, [boardId]);
+  }, [boardId, gated]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -139,8 +144,8 @@ export default function BoardPaymentInfoScreen() {
 
   const name = String(boardName ?? "Condominio");
   const crumbs = isMobile
-    ? [{ label: `‹ ${name}`, onPress: () => router.back() }]
-    : [{ label: "Condominios", onPress: () => router.push("/(company)/boards" as any) }, { label: name, onPress: () => router.back() }, { label: "Datos de pago" }];
+    ? [...(active.crumbs ?? []), { label: `‹ ${name}`, onPress: () => router.back() }]
+    : [...(active.crumbs ?? []), { label: "Condominios", onPress: () => router.push("/(company)/boards" as any) }, { label: name, onPress: () => router.back() }, { label: "Datos de pago" }];
 
   const recentChange = useMemo(() => info?.lastChange ?? null, [info]);
 
@@ -250,6 +255,8 @@ export default function BoardPaymentInfoScreen() {
       )}
     </Card>
   );
+
+  if (active.gate) return <OrgGateScreen testID="board-payment-info" title="Datos de pago" active={active} />;
 
   return (
     <Screen>

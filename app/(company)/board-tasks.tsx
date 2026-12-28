@@ -18,7 +18,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import { BoardForbiddenContent } from "../../components/boards/useBoardScope";
-import { useActiveOrg } from "../../components/admin/useActiveOrg";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 
 export default function BoardTasksScreen() {
   const params = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string; taskId?: string }>();
@@ -30,6 +30,7 @@ export default function BoardTasksScreen() {
   const active = useActiveOrg();
   const orgId = active.orgId;
   const saCrumbs = active.crumbs ?? [];
+  const gated = !!active.gate; // SA-REV-05: sin empresa (o resolviéndola) no se pide nada
   const router = useRouter();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -44,7 +45,7 @@ export default function BoardTasksScreen() {
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
-    if (!boardId) return;
+    if (!boardId || gated) return;
     setState("loading");
     try {
       setTasks(await listBoardTasks(boardId));
@@ -53,15 +54,15 @@ export default function BoardTasksScreen() {
       console.error("No se pudieron cargar las tareas", e);
       setState(e?.status === 403 ? "forbidden" : "error"); // S10-04 (ARQ-51)
     }
-  }, [boardId]);
+  }, [boardId, gated]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (boardName || !boardId) return;
+    if (boardName || !boardId || gated) return;
     apiAuth(`/board/boards/${encodeURIComponent(boardId)}`, "GET")
       .then((b: any) => setBoardName(String(b?.name ?? "")))
       .catch((e) => console.error("No se pudo cargar el condominio", e));
-  }, [boardId, boardName]);
+  }, [boardId, boardName, gated]);
 
   const now = new Date();
   const kpis = useMemo(() => taskKpis(tasks, now), [tasks]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,6 +77,8 @@ export default function BoardTasksScreen() {
   const openTask = (id: string) => router.setParams({ taskId: id } as any);
   const closeTask = () => router.setParams({ taskId: undefined } as any);
   const shownName = boardName || "Condominio";
+
+  if (active.gate) return <OrgGateScreen testID="board-tasks" title="Tareas" active={active} />;
 
   if (taskId) {
     return (
