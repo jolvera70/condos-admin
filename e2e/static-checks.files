@@ -117,3 +117,17 @@ components/auth/TokenPasswordScreen.tsx
 components/privacy/PrivacyDocument.tsx
 components/privacy/PrivacyGate.tsx
 components/people/AccessBadge.tsx
+# UI-SUPERADMIN: panel del superadmin (Inicio, Empresas, selector de empresa y empresa activa)
+app/admin/_layout.tsx
+app/admin/index.tsx
+app/admin/tenants.tsx
+app/(company)/_layout.tsx
+components/admin/OrgSwitcher.tsx
+components/admin/TenantFormDialog.tsx
+components/admin/useActiveOrg.tsx
+components/admin/useTenantActions.tsx
+components/admin/LegacyRedirect.tsx
+components/admin/platformStore.ts
+components/admin/usePlatformOverview.ts
+lib/activeOrg.ts
+lib/platform.ts
