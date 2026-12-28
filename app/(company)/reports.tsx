@@ -24,6 +24,7 @@ import {
 } from "../../lib/reports";
 import { avgDays } from "../../lib/workReport";
 import { useApp } from "../../lib/store";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 
 /* ---------------- Fuente de datos con estados D-6 ---------------- */
 
@@ -102,7 +103,8 @@ export default function Reports() {
   const isMobile = width < layout.breakpointMobile;
   const kpiCols = isMobile ? 2 : 4;
 
-  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const active = useActiveOrg();
+  const orgId = active.orgId;
   const isSupervisor = highestRoleInOrg(me, orgId) === "SUPERVISOR";
 
   const options = useMemo(() => periodOptions(), []);
@@ -479,10 +481,11 @@ export default function Reports() {
     );
   }
 
+  if (active.gate) return <OrgGateScreen testID="reports" title="Reportes" active={active} />;
   return (
     <Screen testID="reports">
       <Head><title>Reportes · condomina</title></Head>
-      <PageHeader testID="reports-header" title="Reportes" subtitle={subtitle} actions={isMobile ? undefined : exportButton} />
+      <PageHeader testID="reports-header" breadcrumb={active.crumbs} title="Reportes" subtitle={subtitle} actions={isMobile ? undefined : exportButton} />
       {isMobile && <View style={{ marginTop: -space[3], marginBottom: space[4] }}>{exportButton}</View>}
       {body}
     </Screen>

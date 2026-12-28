@@ -12,8 +12,10 @@ import { emailProblem, fullNameProblem } from "../../lib/people";
 type Step = "name" | "email" | "password";
 const WHAT: Record<Step, string> = { name: "el nombre", email: "el correo", password: "la contraseña" };
 
-export function EditPersonDialog({ person, people, onClose, onSaved, onPartial }: {
+export function EditPersonDialog({ person, people, onClose, onSaved, onPartial, allowSetPassword = true }: {
   person: { id: string; name: string; email: string } | null;
+  /** UI-SUPERADMIN (§4, ARQ-77): en false no existe el campo de contraseña ni el paso 3 (el superadmin manda un enlace). */
+  allowSetPassword?: boolean;
   people: { id: string; email: string }[];
   onClose: () => void;
   onSaved: () => void;
@@ -70,7 +72,7 @@ export function EditPersonDialog({ person, people, onClose, onSaved, onPartial }
         setBase((b) => ({ ...b, email: cleanEmail }));
       }
       step = "password";
-      if (password) {
+      if (password && allowSetPassword) {
         await apiAuth(`/auth/users/${encodeURIComponent(person.id)}/password`, "PATCH", { newPassword: password });
         done.push("password");
         setPassword("");
@@ -100,7 +102,7 @@ export function EditPersonDialog({ person, people, onClose, onSaved, onPartial }
           onBlur={touch("name")} errorText={show("name")} maxLength={100} />
         <TextField label="Correo" kind="email" required testID="user-edit-email" value={email} onChangeText={setEmail}
           onBlur={touch("email")} errorText={show("email")} helperText="Con este correo entra a condomina." />
-        {showPassword ? (
+        {!allowSetPassword ? null : showPassword ? (
           <TextField label="Nueva contraseña (opcional)" kind="password" testID="user-edit-password" value={password}
             onChangeText={setPassword} onBlur={touch("password")} errorText={password ? show("password") : undefined}
             helperText={`${PASSWORD_HELP} Compártela por un medio seguro.`} />

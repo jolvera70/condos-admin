@@ -21,6 +21,7 @@ import { currentPeriod } from "../../lib/billingStats";
 import { openFile } from "../../lib/files";
 import { apiAuth } from "../../lib/api";
 import { BoardForbidden } from "../../components/boards/useBoardScope";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
 
@@ -114,7 +115,11 @@ export default function BoardBillingScreen() {
   const { boardId, orgId: orgIdParam, boardName, tab: tabParam } = useLocalSearchParams<{
     boardId: string; orgId: string; boardName?: string; tab?: string;
   }>();
-  const orgId = String(orgIdParam || "");
+  // UI-SUPERADMIN (SA-REV-01): el superadmin trabaja con la empresa activa (que ya toma `?orgId=`), así el selector y
+  // las migas dicen la empresa de la que se cobra. Los demás roles siguen igual: el orgId de la URL (el servidor valida).
+  const active = useActiveOrg();
+  const gated = !!active.gate;
+  const orgId = active.isSuperadmin ? active.orgId : String(orgIdParam || "");
   const name = boardName ? String(boardName) : "Condominio";
 
   const myRole: Role = useMemo(() => highestRoleInOrg(me, orgId), [me, orgId]);
@@ -284,7 +289,7 @@ export default function BoardBillingScreen() {
   /* ---------- Unidades ---------- */
   const [units, setUnits] = useState<Unit[]>([]);
   const loadUnits = useCallback(async () => {
-    if (!boardId) return;
+    if (!boardId || gated) return;
     try {
       const raw = await apiAuth(`/board/boards/${boardId}/units?size=200`, "GET");
       const list: any[] = Array.isArray(raw) ? raw : raw?.content ?? [];
@@ -293,7 +298,7 @@ export default function BoardBillingScreen() {
       console.warn("[BoardBilling] falló units", e?.status ?? "", e?.message ?? e);
       deny(e);
     }
-  }, [boardId]);
+  }, [boardId, gated]);
   const unitName = useCallback((id?: string) => units.find((u) => u.id === id)?.identifier ?? "Unidad", [units]);
 
   useEffect(() => { loadSchedules(); loadUnits(); loadPending(); }, [loadSchedules, loadUnits, loadPending]);
@@ -610,6 +615,7 @@ export default function BoardBillingScreen() {
   /* ================= Render ================= */
   const noSchedule = !loadingSchedules && !schedulesError && schedules.length === 0;
   const crumbs = [
+    ...(active.crumbs ?? []),
     { label: "Condominios", onPress: () => router.push("/(company)/boards") },
     { label: name },
     { label: "Cobranza" },
@@ -890,6 +896,8 @@ export default function BoardBillingScreen() {
       ))}
     </Card>
   ) : null;
+
+  if (active.gate) return <OrgGateScreen testID="board-billing" title="Cobranza" active={active} />;
 
   return (
     <Screen testID="board-billing">

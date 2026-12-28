@@ -16,6 +16,7 @@ import {
 } from "@/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 
@@ -55,7 +56,10 @@ function PhotoSlot({ t, phase, mobile, openPhoto }: {
 export default function BoardReportScreen() {
   const params = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string; from?: string; to?: string }>();
   const boardId = String(params.boardId ?? "");
-  const orgId = String(params.orgId ?? "");
+  // UI-SUPERADMIN (SA-REV-01): el superadmin usa la empresa activa (toma `?orgId=`) y sus migas; los demás roles, igual.
+  const active = useActiveOrg();
+  const gated = !!active.gate;
+  const orgId = active.isSuperadmin ? active.orgId : String(params.orgId ?? "");
   const router = useRouter();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -78,7 +82,7 @@ export default function BoardReportScreen() {
   const [viewer, setViewer] = useState<{ list: AttachmentDto[]; index: number; title: string } | null>(null);
 
   const load = useCallback(async () => {
-    if (!boardId || rangeError) return;
+    if (!boardId || rangeError || gated) return;
     setReport((r) => ({ state: "loading", data: r.data }));
     setShown(PAGE);
     try {
@@ -89,7 +93,7 @@ export default function BoardReportScreen() {
       console.error("No se pudo cargar el reporte de trabajo", e);
       setReport({ state: e?.status === 403 ? "forbidden" : "error", data: null });
     }
-  }, [boardId, range.from, range.to, rangeError]);
+  }, [boardId, range.from, range.to, rangeError, gated]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -277,9 +281,11 @@ export default function BoardReportScreen() {
     }
   }
 
+  if (active.gate) return <OrgGateScreen testID="board-report" title="Reporte de trabajo" active={active} />;
+
   return (
     <Screen testID="board-report" maxWidth={1120}>
-      <PageHeader breadcrumb={[{ label: "Condominios", onPress: goBoards }, { label: boardName }, { label: "Tareas", onPress: () => router.push(tasksRoute()) }]}
+      <PageHeader breadcrumb={[...(active.crumbs ?? []), { label: "Condominios", onPress: goBoards }, { label: boardName }, { label: "Tareas", onPress: () => router.push(tasksRoute()) }]}
         title="Reporte de trabajo" subtitle={`${boardName} · Para compartir con el comité`} actions={mobile ? undefined : pdfButton} />
       {mobile ? <View style={{ marginTop: -space[3], marginBottom: space[5] }}>{pdfButton}</View> : null}
       <View style={{ gap: space[6] }}>

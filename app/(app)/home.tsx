@@ -175,37 +175,6 @@ export default function Home() {
             </View>
           </View>
 
-          {/* SUPERADMIN */}
-          <RoleGate allow={["SUPERADMIN"]} fallback={null}>
-            <Section
-              title="Administración global"
-              subtitle="Gestiona empresas, usuarios y tableros a nivel plataforma."
-            >
-              <TileGrid
-                items={[
-                  {
-                    label: "Empresas",
-                    description: "Alta y mantenimiento de tenants.",
-                    icon: "🏢",
-                    onPress: () => router.push("/admin/tenants"),
-                  },
-                  {
-                    label: "Usuarios",
-                    description: "Usuarios globales y permisos.",
-                    icon: "👥",
-                    onPress: () => router.push("/admin/users"),
-                  },
-                  {
-                    label: "Condominios",
-                    description: "Tableros y colonias por empresa.",
-                    icon: "🏙️",
-                    onPress: () => router.push("/admin/boards"),
-                  },
-                ]}
-              />
-            </Section>
-          </RoleGate>
-
           {/* ADMINISTRADOR / SUPERVISOR */}
           <RoleGate allow={["ADMINISTRADOR", "SUPERVISOR"]} fallback={null}>
             <Section

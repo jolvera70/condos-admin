@@ -20,6 +20,7 @@ import {
 } from "../../lib/billingStats";
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 import type { BillingSummary } from "../../lib/types/api";
 
 /** Selector de periodo: mes anterior / siguiente (no pasa del mes actual). */
@@ -45,7 +46,9 @@ export default function CompanyHome() {
   const isMobile = width < layout.breakpointMobile;
   const kpiCols = width >= 1100 ? 4 : isMobile ? 1 : 2;
 
-  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  // UI-SUPERADMIN: la empresa activa (el superadmin la elige; cualquier otro rol, la de su sesión).
+  const active = useActiveOrg();
+  const orgId = active.orgId;
   const myRole: Role = highestRoleInOrg(me, orgId);
   const isSupervisorView = myRole === "SUPERVISOR";
 
@@ -204,12 +207,14 @@ export default function CompanyHome() {
   );
 
   const nBoards = rows.length;
+  if (active.gate) return <OrgGateScreen testID="company-home" title="Panel general" active={active} />;
   return (
     <Screen testID="company-home">
       <Head><title>Panel general · condomina</title></Head>
       {/* S3-SEC-02: aviso de cambios recientes de CLABE/titular */}
       <PaymentInfoChangesBanner orgId={orgId} />
       <PageHeader
+        breadcrumb={active.crumbs}
         title={isSupervisorView ? "Panel de supervisión" : "Panel general"}
         subtitle={`Cobranza de ${periodLabel(period)}${boardsLoading ? "" : ` · ${nBoards} ${nBoards === 1 ? "condominio" : "condominios"}`}`}
         actions={<PeriodSelect period={period} max={maxPeriod} onChange={setPeriod} />}

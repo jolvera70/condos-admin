@@ -12,6 +12,19 @@ export const COMPANY_NAV: NavItem[] = [
   { label: "Reportes", route: "/(company)/reports", icon: "bar-chart-outline" },
 ];
 
+// UI-SUPERADMIN (ui-superadmin.md §2.1): un solo menú en /admin/* y en (company)/*. Sin "Mis tareas" (el superadmin
+// no tiene tareas asignadas). Las secciones de la empresa usan la empresa activa (components/admin/useActiveOrg).
+export const SUPERADMIN_NAV: NavItem[] = [
+  { label: "Inicio", route: "/admin", icon: "home-outline" },
+  { label: "Empresas", route: "/admin/tenants", icon: "briefcase-outline" },
+  { label: "Resumen de la empresa", route: "/(company)", icon: "speedometer-outline" },
+  { label: "Condominios", route: "/(company)/boards", icon: "business-outline" },
+  { label: "Tareas", route: "/(company)/org-tasks", icon: "checkmark-done-outline" },
+  { label: "Usuarios", route: "/(company)/users", icon: "people-outline" },
+  { label: "Reportes", route: "/(company)/reports", icon: "bar-chart-outline" },
+];
+export const SUPERADMIN_ROLE_LABEL = "Superadmin de la plataforma";
+
 // UI-PERSONAL: "Domicilios" → "Unidades" (OC-3); sin "Configuración" (OC-1, decisión de Jorge 2026-12-22).
 export const OPERATOR_NAV: NavItem[] = [
   { label: "Inicio", route: "/(operator)", icon: "home-outline" },
@@ -43,7 +56,17 @@ export const CONDOMINO_TABS: NavItem[] = [
 ];
 
 /** Ítem activo según la ruta actual (grupo de rutas fuera; la raíz del grupo es "/"). */
-export function makeIsActive(pathname: string, group: "(company)" | "(operator)") {
+export function makeIsActive(pathname: string, group: "(company)" | "(operator)" | "superadmin"): (route: string) => boolean {
+  // UI-SUPERADMIN: "Inicio" solo en /admin; "Empresas" en /admin/tenants; el resto con la regla de (company).
+  if (group === "superadmin") {
+    const company = makeIsActive(pathname, "(company)");
+    const inAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
+    return (route: string) => {
+      if (route === "/admin") return pathname === "/admin" || pathname === "/admin/";
+      if (route.startsWith("/admin/")) return pathname === route || pathname.startsWith(`${route}/`);
+      return !inAdmin && company(route);
+    };
+  }
   return (route: string) => {
     const path = route.replace(`/${group}`, "").replace("/(ops)", "") || "/";
     if (path === "/") return pathname === `/${group}` || pathname === "/" || pathname === "";

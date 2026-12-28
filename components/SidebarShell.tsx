@@ -25,7 +25,7 @@ export function SidebarShell({
   logout: () => void;
   onPressProfile?: () => void;
   bottomTabs?: NavItem[];
-  sidebarTop?: React.ReactNode;
+  sidebarTop?: React.ReactNode | ((api: { closeDrawer: () => void }) => React.ReactNode);
   loading?: boolean;
 }) {
   const router = useRouter();

@@ -28,6 +28,7 @@ import {
 import { Role, highestRoleInOrg } from "../../lib/rbac";
 import { useApp } from "../../lib/store";
 import { useSource } from "../../lib/useSource";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 
 type Tab = "staff" | "condominos";
 const MENU_WIDTH = 260;
@@ -68,12 +69,13 @@ type UnitsState = Record<string, any[] | "error" | undefined>;
 export default function CompanyUsers() {
   const router = useRouter();
   const toast = useToast();
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; status?: string }>();
   const { me } = useApp();
   const { width } = useWindowDimensions();
   const isMobile = width < layout.breakpointMobile;
 
-  const orgId = me?.orgs?.[0]?.orgId ?? "";
+  const active = useActiveOrg();
+  const orgId = active.orgId;
   const myRole = highestRoleInOrg(me, orgId);
   const isSupervisor = myRole === "SUPERVISOR";
   const staffOptions = useMemo(() => staffRoleOptions(me, orgId), [me, orgId]);
@@ -129,7 +131,9 @@ export default function CompanyUsers() {
   useEffect(() => { const t = setTimeout(() => setTerm(query), 200); return () => clearTimeout(t); }, [query]);
   const [roleFilter, setRoleFilter] = useState("");
   const [boardFilter, setBoardFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  // SA-REV-06: «Necesita atención» del superadmin llega con ?status=invited (Invitación pendiente).
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    STATUS_OPTIONS.some((o) => o.value === params.status) ? (params.status as StatusFilter) : "active");
   const clearFilters = () => { setQuery(""); setTerm(""); setRoleFilter(""); setBoardFilter(""); setStatusFilter("active"); };
   const visible = useMemo(() => filterPeople(people, { tab, search: term, role: roleFilter, board: boardFilter, status: statusFilter }),
     [people, tab, term, roleFilter, boardFilter, statusFilter]);
@@ -160,6 +164,10 @@ export default function CompanyUsers() {
     }
     // S12-03 (Diseño §2.4): reenviar solo a quien no ha aceptado su invitación.
     if (canResendInvite(me, orgId, p)) items.push({ label: "Reenviar invitación", icon: "mail-outline", testID: `user-resend-${p.id}`, onPress: close(() => resend(p)) });
+    // UI-SUPERADMIN (§4, ARQ-77): el superadmin no escribe contraseñas ajenas; a quien ya activó su cuenta le manda el enlace.
+    if (active.isSuperadmin && p.access === "ACTIVE" && p.status === "ACTIVE" && !isSelf(me, p.id)) {
+      items.push({ label: "Enviar enlace para restablecer contraseña", icon: "key-outline", testID: `user-reset-link-${p.id}`, onPress: close(() => sendResetLink(p)) });
+    }
     if (p.status === "ACTIVE") items.push({ label: "Suspender acceso", icon: "pause-circle-outline", testID: `user-suspend-${p.id}`, onPress: close(() => setConfirm({ person: p, kind: "suspend" })) });
     if (canReactivate(me, orgId, p.status)) items.push({ label: "Reactivar acceso", icon: "play-circle-outline", testID: `user-reactivate-${p.id}`, onPress: close(() => reactivate(p)) });
     if (p.status !== "ARCHIVED") items.push({ label: "Desactivar acceso", icon: "close-circle-outline", tone: "danger", testID: `user-archive-${p.id}`, onPress: close(() => setConfirm({ person: p, kind: "archive" })) });
@@ -197,10 +205,19 @@ export default function CompanyUsers() {
       setResending(null);
     }
   };
+  const sendResetLink = async (p: PersonVm) => {
+    try {
+      await apiAuth("/auth/password/forgot", "POST", { email: p.email });
+      toast.show(`Si ${p.email} tiene una cuenta activa, le llegará un enlace para restablecer su contraseña.`);
+    } catch (e: any) {
+      console.warn("[Users] falló enviar enlace de restablecimiento", e?.status ?? "");
+      toast.show(e?.status === 429 ? "Ya enviamos varios enlaces a esta persona. Espera unos minutos." : "No pudimos enviar el enlace. Inténtalo más tarde.", "error");
+    }
+  };
   /** Datos de presentación para el correo (el servidor los filtra; nunca deciden permisos). */
   const inviteContext = (p: PersonVm) => ({ boardName: p.unit?.boardName ?? null, unitIdentifier: p.unit?.identifier || null, orgName: orgDisplayName });
-  const orgEntry: any = me?.orgs?.find((o: any) => o.orgId === orgId);
-  const orgDisplayName: string | null = orgEntry?.name && orgEntry.name !== orgId ? orgEntry.name : null;
+  // UI-SUPERADMIN: el nombre de la empresa activa (el superadmin no pertenece a ella; para los demás, el de su sesión).
+  const orgDisplayName: string | null = active.orgName;
 
   const runConfirm = async () => {
     if (!confirm || busy) return;
@@ -373,7 +390,8 @@ export default function CompanyUsers() {
     );
   };
 
-  const subtitle = tab === "staff" ? "Quién trabaja contigo y qué puede hacer en condomina."
+  const subtitle = tab === "staff"
+    ? (active.isSuperadmin ? `Quién trabaja en ${active.orgName ?? "esta empresa"} y qué puede hacer en condomina.` : "Quién trabaja contigo y qué puede hacer en condomina.")
     : isSupervisor ? "Residentes de los condominios que supervisas." : "Residentes con acceso al portal, por condominio.";
   const inviteAction = tab === "staff" && staffOptions.length > 0 && usersSrc.data
     ? <Button testID="users-invite" label="Invitar persona" icon="add" onPress={() => setInviting(true)} /> : null;
@@ -388,10 +406,11 @@ export default function CompanyUsers() {
     cta: "Desactivar", testID: "user-archive-dialog",
   };
 
+  if (active.gate) return <OrgGateScreen testID="users" title="Usuarios" active={active} />;
   return (
     <Screen testID="users">
       <Head><title>Usuarios · condomina</title></Head>
-      <PageHeader title="Usuarios" subtitle={subtitle} actions={inviteAction} />
+      <PageHeader title="Usuarios" breadcrumb={active.crumbs} subtitle={subtitle} actions={inviteAction} />
       {content()}
 
       <Menu visible={!!menu} onClose={() => setMenu(null)} testID="user-menu-sheet"
@@ -407,7 +426,7 @@ export default function CompanyUsers() {
       <InviteDialog visible={inviting} orgId={orgId} orgName={orgDisplayName} roles={staffOptions} people={people} onClose={() => setInviting(false)}
         onInvited={(email) => { setInviting(false); toast.show(`Invitación enviada a ${email}`); usersSrc.reload(); }}
         onCreatedWithoutMail={() => usersSrc.reload()} />
-      <EditPersonDialog person={editing} people={people} onClose={() => setEditing(null)}
+      <EditPersonDialog person={editing} people={people} allowSetPassword={!active.isSuperadmin} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); toast.show("Cambios guardados"); usersSrc.reload(); }} onPartial={() => usersSrc.reload()} />
       <RoleDialog person={roleOf ? { id: roleOf.id, name: displayName(roleOf), role: roleOf.role } : null} orgId={orgId} roles={staffOptions}
         onClose={() => setRoleOf(null)}

@@ -12,8 +12,13 @@ import type { Role } from "../../lib/rbac";
 
 export const INVITE_INTRO = "Le enviaremos un correo a esta persona para que defina su contraseña y entre a condomina. El enlace vence en 72 horas.";
 
-export function InviteDialog({ visible, orgId, orgName, roles, people, onClose, onInvited, onCreatedWithoutMail }: {
+export function InviteDialog({ visible, orgId, orgName, roles, people, onClose, onInvited, onCreatedWithoutMail, initial, roleLocked, title = "Invitar persona" }: {
   visible: boolean; orgId: string; orgName?: string | null; roles: Role[]; people: { id: string; email: string }[];
+  /** UI-SUPERADMIN (§3.5): datos ya escritos (p. ej. el correo de contacto de la empresa recién creada). */
+  initial?: { name?: string; email?: string };
+  /** UI-SUPERADMIN: con un solo rol, se muestra fijo ("Administrador") en lugar del selector. */
+  roleLocked?: boolean;
+  title?: string;
   onClose: () => void;
   /** La invitación salió (recibe el correo para el Toast). */
   onInvited: (email: string) => void;
@@ -32,8 +37,9 @@ export function InviteDialog({ visible, orgId, orgName, roles, people, onClose, 
 
   useEffect(() => {
     if (!visible) return;
-    setName(""); setEmail(""); setTouched({}); setServerError(null); setSaving(false); setPending(null); setRetryError(null);
+    setName(initial?.name ?? ""); setEmail(initial?.email ?? ""); setTouched({}); setServerError(null); setSaving(false); setPending(null); setRetryError(null);
     setRole(roles.includes("OPERATIVO") ? "OPERATIVO" : roles[0] ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, roles]);
 
   const cleanEmail = email.trim().toLowerCase();
@@ -88,7 +94,7 @@ export function InviteDialog({ visible, orgId, orgName, roles, people, onClose, 
 
   if (pending) {
     return (
-      <Dialog visible={visible} testID="users-invite-dialog" title="Invitar persona" onClose={onClose}
+      <Dialog visible={visible} testID="users-invite-dialog" title={title} onClose={onClose}
         primary={{ label: "Reintentar envío", onPress: retry, loading: saving, testID: "users-invite-retry" }}
         secondary={{ label: "Cerrar", onPress: onClose, testID: "users-invite-close" }}>
         <View style={{ gap: space[3] }}>
@@ -101,7 +107,7 @@ export function InviteDialog({ visible, orgId, orgName, roles, people, onClose, 
   }
 
   return (
-    <Dialog visible={visible} testID="users-invite-dialog" title="Invitar persona" onClose={onClose}
+    <Dialog visible={visible} testID="users-invite-dialog" title={title} onClose={onClose}
       primary={{ label: saving ? "Enviando…" : "Enviar invitación", onPress: submit, loading: saving, disabled: invalid, testID: "users-invite-submit" }}
       secondary={{ label: "Cancelar", onPress: onClose, testID: "users-invite-cancel" }}>
       <View style={{ gap: space[4] }}>
@@ -111,8 +117,12 @@ export function InviteDialog({ visible, orgId, orgName, roles, people, onClose, 
           onBlur={touch("name")} errorText={show("name")} maxLength={100} />
         <TextField label="Correo" kind="email" required testID="users-invite-email" value={email} onChangeText={setEmail}
           onBlur={touch("email")} errorText={show("email")} placeholder="nombre@empresa.com" />
-        <Select label="Rol" required testID="users-invite-role" value={role} onChange={setRole}
-          options={roles.map((r) => ({ value: r, label: roleLabel(r) }))} helperText={ROLE_HELP[role]} />
+        {roleLocked && roles.length === 1 ? (
+          <TextField label="Rol" testID="users-invite-role" value={roleLabel(roles[0])} disabled helperText={ROLE_HELP[roles[0]]} />
+        ) : (
+          <Select label="Rol" required testID="users-invite-role" value={role} onChange={setRole}
+            options={roles.map((r) => ({ value: r, label: roleLabel(r) }))} helperText={ROLE_HELP[role]} />
+        )}
       </View>
     </Dialog>
   );

@@ -4,6 +4,7 @@
 // (BE-11.6-3) con token → blob. Saldo inicial (BE-11.6-5, decisión de Jorge): solo el ADMINISTRADOR lo registra o corrige
 // (el servidor decide y lo indica con canEditOpeningBalance), con Dialog y confirmación.
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { OrgGateScreen, useActiveOrg } from "../../components/admin/useActiveOrg";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import {
@@ -24,6 +25,9 @@ type Load = { state: "loading" | "ok" | "error" | "forbidden"; data: FinanceRepo
 export default function BoardFinanceReportScreen() {
   const params = useLocalSearchParams<{ boardId?: string; orgId?: string; boardName?: string; period?: string }>();
   const boardId = String(params.boardId ?? "");
+  // UI-SUPERADMIN (SA-REV-01): el superadmin ve la empresa activa (toma `?orgId=`) en el selector y en las migas.
+  const active = useActiveOrg();
+  const gated = !!active.gate;
   const router = useRouter();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -41,7 +45,7 @@ export default function BoardFinanceReportScreen() {
   const [busy, setBusy] = useState<null | "admin" | "residents">(null);
 
   const load = useCallback(async () => {
-    if (!boardId) return;
+    if (!boardId || gated) return;
     setReport((r) => ({ state: "loading", data: r.data }));
     try {
       const data = (await apiAuth(`/board/boards/${encodeURIComponent(boardId)}/financial-report?period=${encodeURIComponent(period)}`, "GET")) as FinanceReportDto;
@@ -50,7 +54,7 @@ export default function BoardFinanceReportScreen() {
       console.error("No se pudo cargar el reporte financiero", e?.status ?? "");
       setReport({ state: e?.status === 403 ? "forbidden" : "error", data: null });
     }
-  }, [boardId, period]);
+  }, [boardId, period, gated]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -197,9 +201,11 @@ export default function BoardFinanceReportScreen() {
     body = <FinanceReportView report={r} audience="admin" mobile={mobile} onEditOpening={r.canEditOpeningBalance ? openOpening : undefined} />;
   }
 
+  if (active.gate) return <OrgGateScreen testID="finance-report" title="Reporte financiero" active={active} />;
+
   return (
     <Screen testID="finance-report" maxWidth={1120}>
-      <PageHeader breadcrumb={[{ label: "Condominios", onPress: goBoards }, { label: boardName }]}
+      <PageHeader breadcrumb={[...(active.crumbs ?? []), { label: "Condominios", onPress: goBoards }, { label: boardName }]}
         title="Reporte financiero" subtitle={`${boardName} · Para el comité y la asamblea`} actions={mobile ? undefined : actions} />
       {mobile ? <View style={{ marginTop: -space[3], marginBottom: space[5] }}>{actions}</View> : null}
       <View style={{ gap: space[6] }}>

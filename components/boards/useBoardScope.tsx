@@ -7,7 +7,7 @@ import React from "react";
 import { Banner, Card, EmptyState, ErrorState, LoadingState } from "@/theme";
 import { OperatorBoardPicker } from "../operator/OperatorBoardPicker";
 import { useOperatorBoards, type OperatorBoards } from "../operator/useOperatorBoards";
-import { useApp } from "../../lib/store";
+import { useActiveOrg } from "../admin/useActiveOrg";
 
 export type ScopeRole = "operativo" | "admin";
 export type BoardScope = {
@@ -27,10 +27,10 @@ export type BoardScope = {
 
 export function useBoardScope(role: ScopeRole): BoardScope {
   const router = useRouter();
-  const { me } = useApp();
   const params = useLocalSearchParams<{ boardId?: string; boardName?: string }>();
   const ob = useOperatorBoards(role === "operativo");
-  const sessionOrg = String((me as any)?.orgId ?? me?.orgs?.[0]?.orgId ?? "");
+  // UI-SUPERADMIN (§2.2): la empresa activa. Para cualquier rol que no sea superadmin es la de su sesión (como antes).
+  const active = useActiveOrg();
 
   if (role === "operativo") {
     let gate: React.ReactNode | undefined;
@@ -50,13 +50,13 @@ export function useBoardScope(role: ScopeRole): BoardScope {
   const boardId = params.boardId ? String(params.boardId) : "";
   const boardName = params.boardName ? String(params.boardName) : "Condominio";
   const goBoards = () => router.push("/(company)/boards" as any);
-  const gate = boardId ? undefined : (
+  const gate = active.gate ?? (boardId ? undefined : (
     <Card><EmptyState testID="admin-no-board" icon="business-outline" title="Elige un condominio"
       description="Abre esta sección desde el menú de un condominio." action={{ label: "Ir a Condominios", onPress: goBoards }} /></Card>
-  );
+  ));
   return {
-    role, orgId: sessionOrg, boardId, boardName,
-    breadcrumb: [{ label: "Condominios", onPress: goBoards }, { label: boardName }],
+    role, orgId: active.orgId, boardId, boardName,
+    breadcrumb: [...(active.crumbs ?? []), { label: "Condominios", onPress: goBoards }, { label: boardName }],
     canUseFiles: () => true, gate,
   };
 }
